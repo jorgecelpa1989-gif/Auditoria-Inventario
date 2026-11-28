@@ -74,7 +74,7 @@ td.ag small{font-weight:400;color:var(--mut)}
 <section class="card" id="cardCarga">
   <h2>1. Cargar Excel</h2>
   <div class="drop" id="drop">Arrastra aquí el archivo <b>.xlsx / .xls / .csv</b> o haz clic para elegirlo
-    <input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv" class="hidden">
+    <input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv,.txt" class="hidden">
   </div>
   <div class="row" style="margin-top:10px" id="rowHoja">
     <label class="f">Hoja<select id="selHoja"></select></label>
@@ -137,7 +137,7 @@ td.ag small{font-weight:400;color:var(--mut)}
 <div class="kpis" id="pKpis" style="margin:10px 0"></div>
   <div class="row" style="justify-content:space-between;margin-bottom:6px">
     <label class="mut" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pSolo" checked> Solo filas que necesitan unidades</label>
-    <button id="pExp">⬇ Exportar agenda (Excel)</button>
+    <button id="pExp">⬇ Exportar agenda (CSV)</button>
   </div>
   <div class="tw"><table id="tPlan"></table></div>
   <div class="mut" id="pPie" style="margin-top:6px"></div>
@@ -159,7 +159,7 @@ td.ag small{font-weight:400;color:var(--mut)}
     <h2 style="margin:0">Detalle</h2>
     <div class="row">
       <label class="f" style="min-width:auto">Columnas a mostrar<select id="selCols" style="min-width:160px"><option value="todas">Todas</option><option value="clave">Solo columnas clave</option></select></label>
-      <button id="btnExp">⬇ Exportar Excel (filtrado)</button>
+      <button id="btnExp">⬇ Exportar detalle de lo agendado (CSV)</button>
     </div>
   </div>
   <div class="mut" id="detNota" style="margin-bottom:6px"></div>
@@ -203,11 +203,18 @@ function avisar(msg, err){ const t = $('toast'); t.textContent = msg; t.classNam
 // Descarga: en el enlace de prueba (claude.ai) usa el permiso de descargas; en el PC (archivo local) descarga directa
 let DL = null;
 try { window.claude?.use?.('downloads')?.then(d => DL = d).catch(() => {}); } catch(e){}
-function descargar(wb, nombre){
-  if (!DL){ XLSX.writeFile(wb, nombre); return; }
-  const buf = XLSX.write(wb, {type:'array', bookType:'xlsx'});
-  DL.save({filename: nombre, data: new Blob([buf])}).then(() => avisar('Excel guardado: ' + nombre))
-    .catch(e => avisar(e && e.code === 'declined' ? 'Descarga cancelada.' : 'No se pudo descargar (' + (e && e.code || 'error') + ').', true));
+// CSV para Excel en español: separador ";", coma decimal y BOM UTF-8 (acentos correctos). Mucho más liviano que .xlsx.
+const celdaCSV = v => { if (v == null) return ''; let t = typeof v === 'number' ? String(v).replace('.', ',') : String(v).trim();
+  return /[;"\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+const aCSV = (cols, filas) => '﻿' + [cols.map(celdaCSV).join(';')].concat(filas.map(o => cols.map(c => celdaCSV(o[c])).join(';'))).join('\r\n');
+const sello = () => { const d = new Date(), p = n => String(n).padStart(2,'0'); return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`; };
+function descargarCSV(nombre, texto){
+  const blob = new Blob([texto], {type:'text/csv;charset=utf-8'});
+  if (DL){ DL.save({filename: nombre, data: blob}).then(() => avisar('Archivo guardado: ' + nombre))
+    .catch(e => avisar(e && e.code === 'declined' ? 'Descarga cancelada.' : 'No se pudo descargar (' + (e && e.code || 'error') + ').', true)); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  avisar('Archivo descargado: ' + nombre);
 }
 // Número robusto: 1234 | "1.234" | "1.234,5" | "1,234.5" | "-3" | ""
 function num(v){
@@ -237,30 +244,70 @@ drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) cargar(e.dataTransfer.files[0]); };
 file.onchange = () => file.files[0] && cargar(file.files[0]);
 
+// Lector CSV liviano (sin el lector de Excel, que con 150 mil filas usa GB de memoria).
+// Detecta separador (, ; o tabulador), respeta comillas y campos con saltos de línea.
+function leerCSV(texto){
+  if (texto.charCodeAt(0) === 0xFEFF) texto = texto.slice(1);
+  const nl = texto.indexOf('\n'), l1 = nl > -1 ? texto.slice(0, nl) : texto;
+  const sep = [',', ';', '\t'].map(c => [c, l1.split(c).length]).sort((a,b) => b[1] - a[1])[0][0];
+  const lineas = texto.split(/\r?\n/), filas = [];
+  for (let k = 0; k < lineas.length; k++){
+    let L = lineas[k];
+    if (L.indexOf('"') < 0){ filas.push(L.split(sep)); continue; }
+    const out = []; let campo = '', q = false;
+    for (;;){
+      for (let i = 0; i < L.length; i++){ const ch = L[i];
+        if (q){ if (ch === '"'){ if (L[i+1] === '"'){ campo += '"'; i++; } else q = false; } else campo += ch; }
+        else if (ch === '"') q = true;
+        else if (ch === sep){ out.push(campo); campo = ''; }
+        else campo += ch; }
+      if (!q || k + 1 >= lineas.length) break;
+      campo += '\n'; L = lineas[++k]; // comilla abierta: el campo sigue en la línea siguiente
+    }
+    out.push(campo); filas.push(out);
+  }
+  while (filas.length && filas[filas.length - 1].length === 1 && filas[filas.length - 1][0] === '') filas.pop();
+  return filas;
+}
+// UTF-8 si el archivo lo es; si no, Windows-1252 (CSV típico de Excel en Windows)
+function decodificar(buf){
+  if (buf[0] === 0xFF && buf[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf); // "Texto Unicode" de Excel
+  if (buf[0] === 0xFE && buf[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
+  try { return new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch(e){ return new TextDecoder('windows-1252').decode(buf); } }
 function cargar(f){
-  if (typeof XLSX === 'undefined'){ avisar('No se cargó el lector de Excel.', true); return; }
-  $('infoArchivo').textContent = 'Leyendo ' + f.name + '…';
+  const esCSV = /\.(csv|txt)$/i.test(f.name);
+  if (!esCSV && typeof XLSX === 'undefined'){ avisar('No se cargó el lector de Excel.', true); return; }
+  $('infoArchivo').textContent = '⏳ Leyendo ' + f.name + '… (archivos grandes pueden tardar unos segundos)';
+  avisar('Procesando ' + f.name + '…');
   const r = new FileReader();
-  r.onload = e => {
+  r.onload = e => setTimeout(() => { // deja pintar el aviso antes del trabajo pesado
     try{
-      S.wb = XLSX.read(new Uint8Array(e.target.result), {type:'array', cellDates:true, raw:true});
       S.nombre = f.name;
       const sh = $('selHoja');
-      sh.innerHTML = S.wb.SheetNames.map((n,i)=>`<option value="${i}">${esc(n)}</option>`).join('');
-      // Elegir la hoja con más filas
-      let best = 0, bestN = -1;
-      S.wb.SheetNames.forEach((n,i)=>{ const ref = S.wb.Sheets[n]['!ref']; const rows = ref ? XLSX.utils.decode_range(ref).e.r : 0; if (rows > bestN){ bestN = rows; best = i; } });
-      sh.value = best;
+      if (esCSV){
+        S.wb = null; S.csv = leerCSV(decodificar(new Uint8Array(e.target.result)));
+        sh.innerHTML = '<option value="0">CSV</option>'; sh.value = 0;
+      } else {
+        S.csv = null;
+        S.wb = XLSX.read(new Uint8Array(e.target.result), {type:'array', cellDates:true, raw:true});
+        sh.innerHTML = S.wb.SheetNames.map((n,i)=>`<option value="${i}">${esc(n)}</option>`).join('');
+        // Elegir la hoja con más filas
+        let best = 0, bestN = -1;
+        S.wb.SheetNames.forEach((n,i)=>{ const ref = S.wb.Sheets[n]['!ref']; const rows = ref ? XLSX.utils.decode_range(ref).e.r : 0; if (rows > bestN){ bestN = rows; best = i; } });
+        sh.value = best;
+      }
       $('filaHdr').value = detectarHdr(hojaAoA()) + 1;
       procesar();
+      avisar(`Archivo cargado: ${S.filas.length.toLocaleString('es-CL')} filas.`);
     }catch(err){ console.error(err); $('infoArchivo').textContent = '❌ No se pudo leer el archivo: ' + err.message; }
-  };
+  }, 30);
   r.readAsArrayBuffer(f);
 }
 $('selHoja').onchange = () => { $('filaHdr').value = detectarHdr(hojaAoA()) + 1; procesar(); };
 $('filaHdr').onchange = procesar;
 
 function hojaAoA(){
+  if (!S.wb) return S.csv || [];
   const ws = S.wb.Sheets[S.wb.SheetNames[+$('selHoja').value]];
   if (!ws['!ref']) return [];
   const rg = XLSX.utils.decode_range(ws['!ref']); rg.s.r = 0; rg.s.c = 0; // numeración = filas reales de Excel
@@ -439,27 +486,19 @@ function pintarTabla(){
 // Nombre de columna nueva que no choque con las del archivo
 const colLibre = n => { let k = n, i = 2; while (S.hdr.includes(k)) k = `${n} (${i++})`; return k; };
 $('btnExp').onclick = () => {
-  if (!S.filtradas.length){ avisar('No hay filas con los filtros actuales.', true); return; }
-  const m = S.map, pm = S.pm || new WeakMap(), conPlan = (S.plan || []).length > 0;
-  const X = conPlan ? ['DOI actual', 'A agendar', 'DOI final'].map(colLibre) : [];
+  // Solo lo que se va a agendar (el archivo cargado completo es para análisis, no se exporta)
+  if ($('pAct').classList.contains('pend')){ pintarPlan(); pintarTabla(); }
+  const m = S.map, pm = S.pm || new WeakMap();
+  const filas = S.filtradas.filter(r => (pm.get(r) || {}).add > 0);
+  if (!filas.length){ avisar('Ninguna fila para agendar con los filtros y DOI actuales.', true); return; }
+  const X = ['DOI actual', 'A agendar', 'DOI final'].map(colLibre);
   const cols = X.concat(columnasVisibles());
-  const wb = XLSX.utils.book_new();
-  const datos = S.filtradas.map(r => { const o = {}; cols.forEach(c => o[c] = c === m.stock ? num(r[c]) : r[c]);
-    if (conPlan){ const p = pm.get(r) || {}; const add = p.add > 0 ? p.add : 0, r2 = v => v == null ? '' : Math.round(v * 100) / 100;
+  const datos = filas.map(r => { const o = {}; cols.forEach(c => o[c] = c === m.stock ? num(r[c]) : r[c]);
+    { const p = pm.get(r) || {}; const add = p.add > 0 ? p.add : 0, r2 = v => v == null ? '' : Math.round(v * 100) / 100;
       if (m.agen && cols.includes(m.agen)) o[m.agen] = add ? p.nuevoAgen : r[m.agen];
       o[X[0]] = r2(p.doi); o[X[1]] = add; o[X[2]] = r2(p.nuevoDoi); }
     return o; });
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos, {header:cols}), 'Filtrado');
-  const filtros = [
-    ['Archivo origen', S.nombre], ['Generado', new Date().toLocaleString('es-CL')],
-    ['Vigencia', $('fVig').selectedOptions[0].text], ['Stock CDL', $('fStock').selectedOptions[0].text + ($('fStock').value==='rango' ? ` [${$('fMin').value||'-∞'} … ${$('fMax').value||'∞'}]` : '')],
-    ['Texto', $('fTxt').value || '(ninguno)'],
-    ...MS.map(x => [x.t, S.map[x.k] && S.sel[x.k] ? [...S.sel[x.k]].join(', ').slice(0, 32000) : '(sin filtro)']),
-    ['Filas', S.filtradas.length],
-  ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filtros), 'Filtros');
-  const d = new Date(), p = n => String(n).padStart(2,'0');
-  descargar(wb, `planificacion_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.xlsx`);
+  descargarCSV(`detalle_agenda_${sello()}.csv`, aCSV(cols, datos));
 };
 
 // Días de la ventana de ventas a partir del nombre: "Ventas_7D" → 7, "DOI+Agen_15D" → 15; sin número = ya es diaria (1)
@@ -570,31 +609,19 @@ function actualizar(){
 }
 $('pAct').onclick = actualizar;
 $('pSolo').onchange = pintarTablaPlan;
-$('pExp').onclick = () => {
+function filasExport(){
   if ($('pAct').classList.contains('pend')){ pintarPlan(); pintarTabla(); } // exporta siempre con los DOI escritos
-  const m = S.map, f = (S.plan || []).slice().sort((a,b) => b.c.add - a.c.add); // siempre todas las filas filtradas
-  if (!f.length){ avisar('No hay filas para exportar con el criterio actual.', true); return; }
-  const X = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'MULT', 'Agen original', 'A agendar', 'DOI final', 'Estado plan DOI'].map(colLibre);
-  const cols = S.hdr.concat(X);
-  const datos = f.map(({r, c}) => { const o = {}; S.hdr.forEach(h => o[h] = r[h]);
-    if (m.agen) o[m.agen] = c.nuevoAgen;
-    const r2 = v => v === null ? '' : Math.round(v * 100) / 100;
-    [Math.round(c.vta * 1000) / 1000, r2(c.doi), c.add ? r2(c.obj - c.doi) : '', c.obj ?? '', c.mult || '', c.agen, c.add, r2(c.nuevoDoi), c.estado].forEach((v,i) => o[X[i]] = v);
-    return o; });
-  const wb = XLSX.utils.book_new();
-  // Hoja "Agenda": solo lo que hay que agendar. Orden pedido: Almacén, Denominación, Material, Texto breve, A agendar, MAT, Canal, Segm_SKU
+  return (S.plan || []).slice().sort((a,b) => b.c.add - a.c.add);
+}
+// Agenda: solo lo que hay que agendar. Orden pedido: Almacén, Denominación, Material, Texto breve, A agendar, MAT, Canal, Segm_SKU
+$('pExp').onclick = () => {
+  const m = S.map, f = filasExport().filter(x => x.c.add > 0);
+  if (!f.length){ avisar('Ningún punto de venta para agendar con los DOI actuales.', true); return; }
   const AG = 'A agendar', hd = re => S.hdr.find(h => re.test(norm(h)) && h !== m.mat) || '';
   const cA = [...new Set([colAlmacen(), m.suc, m.mat, hd(/texto|descrip/), AG, m.tipo, m.canal, hd(/segm.*sku/) || hd(/sku/)].filter(Boolean))];
-  const agenda = f.filter(x => x.c.add > 0).map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = h === AG ? c.add : typeof r[h] === 'string' ? r[h].trim() : r[h]); return o; });
-  if (agenda.length){
-    agenda.push({[cA[0]]: 'TOTAL', [AG]: agenda.reduce((s,x) => s + x[AG], 0)});
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agenda, {header: cA}), 'Agenda');
-  } else avisar('Ningún punto de venta para agendar: se exporta solo el plan completo.', true);
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos, {header:cols}), 'Plan completo');
-  const tipos = [...new Set(S.plan.map(x => tipoDe(x.r)))].sort();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tipo de material', 'DOI objetivo'], ...tipos.map(t => [t, objDe(t) ?? '(sin objetivo)']), [], ['Columna AGEN', m.agen ? m.agen + ' (ya incluye las unidades agregadas)' : '(no asignada)'], ['Venta diaria', m.vta ? m.vta + (diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : '') : '(no asignada)'], ['Regla', $('pVtaInfo').textContent], ['Múltiplo general', multDe()], ['MULT por material', Object.entries(multMat()).map(([k,v]) => k + '=' + v).join(', ')], ['Campaña (DOI por material)', Object.entries(campanas()).map(([k,v]) => k + '=' + v).join(', ').slice(0, 32000) || '(sin campaña)'], ['Archivo origen', S.nombre], ['Generado', new Date().toLocaleString('es-CL')]]), 'Criterio');
-  const d = new Date(), p = n => String(n).padStart(2,'0');
-  descargar(wb, `agenda_doi_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.xlsx`);
+  const agenda = f.map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = h === AG ? c.add : r[h]); return o; });
+  agenda.push({[cA[0]]: 'TOTAL', [AG]: agenda.reduce((s,x) => s + x[AG], 0)});
+  descargarCSV(`agenda_doi_${sello()}.csv`, aCSV(cA, agenda));
 };
 
 // ===== Módulo MULT (paso 3): múltiplo de agendamiento por material, editable =====
@@ -629,7 +656,9 @@ const leerParesMult = aoa => leerPares(aoa, /^mult/, multValido);
 // Abre un Excel/CSV y devuelve los pares de la primera hoja que los tenga
 function leerArchivoPares(f, reVal, parse, listo){
   const rd = new FileReader();
-  rd.onload = e => { try { const wb = XLSX.read(new Uint8Array(e.target.result), {type:'array', raw:true});
+  rd.onload = e => { try { const buf = new Uint8Array(e.target.result);
+    if (/\.(csv|txt)$/i.test(f.name)){ listo(leerPares(leerCSV(decodificar(buf)), reVal, parse)); return; } // mismo lector CSV que el archivo principal
+    const wb = XLSX.read(buf, {type:'array', raw:true});
     let pares = {}; for (const n of wb.SheetNames){ pares = leerPares(XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, defval:'', raw:true}), reVal, parse); if (Object.keys(pares).length) break; }
     listo(pares); } catch(err){ avisar('No se pudo leer ' + f.name + ': ' + err.message, true); } };
   rd.readAsArrayBuffer(f);
@@ -657,7 +686,7 @@ function construirMult(){
   const keys = MULT_FIJOS.map(x => x[0]).concat(Object.keys(MM).filter(k => !esFijo(k)).sort());
   box.innerHTML = `<div class="hd">MULT por material <small>${keys.length}</small></div>
     <div class="acts"><button class="sec" data-a="excel">Cargar Excel</button><button class="sec" data-a="pegar">Pegar</button><button class="sec" data-a="reset">Restablecer</button></div>
-    <input type="file" accept=".xlsx,.xls,.xlsm,.csv" class="hidden" data-f>
+    <input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt" class="hidden" data-f>
     <div class="pegar hidden"><textarea rows="4" style="width:100%;font:12px monospace" placeholder="Copia en Excel las columnas Material y MULT y pégalas aquí"></textarea>
       <div class="acts"><button data-a="aplicar">Aplicar</button><button class="sec" data-a="cancelar">Cancelar</button></div></div>
     <div class="lst" style="max-height:200px"><table class="tm"><tr><th>Material</th><th class="num">MULT</th></tr>${keys.map(k => `<tr title="${esc(desc[k] || '')}"><td>${esc(k)}${desc[k] ? `<div class="mut" style="font-size:11px;white-space:normal">${esc(desc[k])}</div>` : ''}</td><td class="num"><input type="number" min="1" step="1" data-mat="${esc(k)}" value="${MM[k]}" aria-label="MULT ${esc(k)}"></td></tr>`).join('')}</table></div>
@@ -701,7 +730,7 @@ function construirCamp(){
   box.innerHTML = `<div class="hd">Campañas <small>${keys.length} materiales</small></div>
     <div class="mut" style="margin-bottom:4px">Excel con 2 columnas: <b>Material</b> y <b>DOI objetivo</b>. Estos materiales usan este DOI en vez del de su tipo.</div>
     <div class="acts"><button class="sec" data-a="excel">Cargar Excel</button><button class="sec" data-a="borrar">Quitar campaña</button></div>
-    <input type="file" accept=".xlsx,.xls,.xlsm,.csv" class="hidden" data-f>
+    <input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt" class="hidden" data-f>
     ${keys.length ? `<div class="lst" style="max-height:200px"><table class="tm compact"><tr><th>Material</th><th class="num">DOI obj.</th></tr>${keys.map(k => `<tr><td>${esc(k)}</td><td class="num"><input type="number" min="0" step="any" data-cmat="${esc(k)}" value="${C[k]}" aria-label="DOI campaña ${esc(k)}"></td></tr>`).join('')}</table></div>` : '<div class="mut">Sin campaña cargada: todos usan el DOI de su tipo.</div>'}
     <div data-efecto style="margin-top:4px;font-weight:600"></div>`;
   pintarEfectoCamp();
