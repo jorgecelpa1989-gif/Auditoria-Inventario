@@ -107,6 +107,25 @@ td.ag small{font-weight:400;color:var(--mut)}
   </div>
 </section>
 
+<section class="card" id="cardPlan">
+  <h2>4. Agendamiento por DOI (DOI+Agen_7D → DOI fijo)</h2>
+  <div class="row" style="margin-bottom:10px">
+    <label class="f" style="color:var(--tx);font-weight:600">DOI fijo (días)<input type="number" id="pDef" min="0" step="any" style="width:140px;font-size:18px;border:2px solid var(--ac)" placeholder="Ej: 30"></label>
+    <label class="f">Redondear unidades a múltiplo de<input type="number" id="pMult" min="1" step="1" value="100" style="width:120px"></label>
+    <span class="mut" id="pVtaInfo" style="flex:1"></span>
+  </div>
+  <div id="pFalta" class="aviso">⚠ Escribe el <b>DOI fijo</b> arriba para calcular el agendamiento.</div>
+  <div class="mut" style="margin-bottom:4px">Opcional: un DOI distinto por tipo de material (vacío = usa el DOI fijo).</div>
+  <div class="tw" style="max-height:300px"><table id="tCrit"><tr><td class="mut">Carga el archivo en el paso 1 para ver los tipos de material.</td></tr></table></div>
+  <div class="kpis" id="pKpis" style="margin:10px 0"></div>
+  <div class="row" style="justify-content:space-between;margin-bottom:6px">
+    <label class="mut" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pSolo" checked> Solo filas que necesitan unidades</label>
+    <button id="pExp">⬇ Exportar Excel con AGEN ajustado (todas las filas filtradas)</button>
+  </div>
+  <div class="tw"><table id="tPlan"></table></div>
+  <div class="mut" id="pPie" style="margin-top:6px"></div>
+</section>
+
 <section class="kpis hidden" id="kpis"></section>
 
 <section class="card hidden" id="cardSum">
@@ -116,25 +135,6 @@ td.ag small{font-weight:400;color:var(--mut)}
     <div><div class="mut">Por tipo de material</div><div class="tw" style="max-height:260px"><table id="tSumTipo"></table></div></div>
     <div><div class="mut">Por sucursal</div><div class="tw" style="max-height:260px"><table id="tSumSuc"></table></div></div>
   </div>
-</section>
-
-<section class="card hidden" id="cardPlan">
-  <h2>4. Agendamiento por DOI (DOI+Agen_7D → DOI fijo)</h2>
-  <div class="row" style="margin-bottom:10px">
-    <label class="f" style="color:var(--tx);font-weight:600">DOI fijo (días)<input type="number" id="pDef" min="0" step="any" style="width:140px;font-size:18px;border:2px solid var(--ac)" placeholder="Ej: 30"></label>
-    <label class="f">Redondear unidades a múltiplo de<input type="number" id="pMult" min="1" step="1" value="100" style="width:120px"></label>
-    <span class="mut" id="pVtaInfo" style="flex:1"></span>
-  </div>
-  <div id="pFalta" class="aviso">⚠ Escribe el <b>DOI fijo</b> arriba para calcular el agendamiento.</div>
-  <div class="mut" style="margin-bottom:4px">Opcional: un DOI distinto por tipo de material (vacío = usa el DOI fijo).</div>
-  <div class="tw" style="max-height:300px"><table id="tCrit"></table></div>
-  <div class="kpis" id="pKpis" style="margin:10px 0"></div>
-  <div class="row" style="justify-content:space-between;margin-bottom:6px">
-    <label class="mut" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pSolo" checked> Solo filas que necesitan unidades</label>
-    <button id="pExp">⬇ Exportar Excel con AGEN ajustado (todas las filas filtradas)</button>
-  </div>
-  <div class="tw"><table id="tPlan"></table></div>
-  <div class="mut" id="pPie" style="margin-top:6px"></div>
 </section>
 
 <section class="card hidden" id="cardRes">
@@ -291,7 +291,7 @@ function procesar(){
   autoMap(); syncVta();
   pintarMap();
   S.sel = {canal:null, suc:null, tipo:null};
-  ['cardMap','cardFil','kpis','cardSum','cardPlan','cardRes'].forEach(id => $(id).classList.remove('hidden'));
+  ['cardMap','cardFil','kpis','cardSum','cardRes'].forEach(id => $(id).classList.remove('hidden'));
   construirFiltros();
   aplicar();
 }
@@ -477,6 +477,7 @@ P.obj = P.obj || {};
 function guardarP(){ try{ localStorage.setItem(LSP, JSON.stringify(P)); }catch(e){} }
 const multDe = () => Math.max(1, Math.round(+P.mult) || 100);
 $('pDef').value = P.def ?? ''; $('pMult').value = multDe();
+$('pFalta').hidden = !(P.def === undefined || P.def === '') || Object.keys(P.obj).length > 0;
 const tipoDe = r => S.map.tipo ? (String(r[S.map.tipo]).trim() || '(vacío)') : '(todos)';
 function objDe(t){ const v = Object.hasOwn(P.obj, t) ? P.obj[t] : ''; if (v !== '' && v != null) return +v; return (P.def !== undefined && P.def !== '') ? +P.def : null; }
 // Cobertura del punto de venta (unidades). Con Libre utilización: Libre − Reserva + Tránsito (fórmula del usuario);
@@ -547,7 +548,7 @@ function pintarTablaPlan(){
     f.slice(0, MAXF).map(({r, c}) => `<tr>${cols.map(k => `<td>${esc(r[k])}</td>`).join('')}<td class="num">${fmt(c.vta)}</td><td class="num">${c.doi === null ? '—' : fmt(c.doi)}</td><td class="num">${c.add ? fmt(c.obj - c.doi) : '—'}</td><td class="num">${c.obj === null ? '—' : fmt(c.obj)}</td><td class="num"><b>${c.add ? '+' + fmt(c.add) : '0'}</b></td><td class="num">${fmt(c.nuevoAgen)}</td><td class="num">${c.nuevoDoi === null ? '—' : fmt(c.nuevoDoi)}</td><td class="num"><span class="pill">${esc(c.estado)}</span></td></tr>`).join('') + '</tbody>';
   $('pPie').textContent = f.length > MAXF ? `Mostrando ${MAXF} de ${f.length.toLocaleString('es-CL')} filas. Exporta para verlas todas.` : `${f.length.toLocaleString('es-CL')} filas.`;
 }
-$('pDef').onchange = () => { P.def = $('pDef').value === '' ? '' : +$('pDef').value; guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); } };
+$('pDef').onchange = () => { P.def = $('pDef').value === '' ? '' : +$('pDef').value; guardarP(); $('pFalta').hidden = P.def !== '' || Object.keys(P.obj).length > 0; if (S.filas.length){ pintarPlan(); pintarTabla(); } };
 $('pMult').onchange = () => { P.mult = Math.max(1, Math.round(+$('pMult').value) || 100); $('pMult').value = P.mult; guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); } };
 $('pSolo').onchange = pintarTablaPlan;
 $('pExp').onclick = () => {
