@@ -635,13 +635,16 @@ function filasExport(){
   if ($('pAct').classList.contains('pend')){ pintarPlan(); pintarTabla(); } // exporta siempre con los DOI escritos
   return (S.plan || []).slice().sort((a,b) => b.c.add - a.c.add);
 }
-// Agenda: solo lo que hay que agendar. Orden pedido: Almacén, Denominación, Material, Texto breve, A agendar, MAT, Canal, Segm_SKU
+// Agenda: solo lo que hay que agendar. Orden pedido: Almacén+Material (concatenado), Almacén, Denominación, Material, Texto breve, A agendar, MAT, Canal, Segm_SKU
 $('pExp').onclick = () => {
   const m = S.map, f = filasExport().filter(x => x.c.add > 0);
   if (!f.length){ avisar('Ningún punto de venta para agendar con los DOI actuales.', true); return; }
   const AG = 'A agendar', hd = re => S.hdr.find(h => re.test(norm(h)) && h !== m.mat) || '';
-  const cA = [...new Set([colAlmacen(), m.suc, m.mat, hd(/texto|descrip/), AG, m.tipo, m.canal, hd(/segm.*sku/) || hd(/sku/)].filter(Boolean))];
-  const agenda = f.map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = h === AG ? c.add : r[h]); return o; });
+  // 1ª columna: concatenar Almacén + Material (como =CONCATENAR en Excel, sin separador; ej. EM05TSCL4GR8PLUS0003)
+  const alm = colAlmacen(), CC = alm && m.mat ? colLibre('Almacén+Material') : '';
+  if (!CC) avisar('El archivo no tiene columna Almacén: la agenda sale sin la columna Almacén+Material.', true);
+  const cA = [...new Set([CC, alm, m.suc, m.mat, hd(/texto|descrip/), AG, m.tipo, m.canal, hd(/segm.*sku/) || hd(/sku/)].filter(Boolean))];
+  const agenda = f.map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = h === AG ? c.add : h === CC ? String(alm ? r[alm] : '').trim() + String(m.mat ? r[m.mat] : '').trim() : r[h]); return o; });
   agenda.push({[cA[0]]: 'TOTAL', [AG]: agenda.reduce((s,x) => s + x[AG], 0)});
   descargarCSV(`agenda_doi_${sello()}.csv`, aCSV(cA, agenda));
 };
