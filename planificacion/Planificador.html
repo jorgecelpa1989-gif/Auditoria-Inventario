@@ -108,19 +108,19 @@ td.ag small{font-weight:400;color:var(--mut)}
 </section>
 
 <section class="card" id="cardPlan">
-  <h2>4. Agendamiento por DOI (DOI+Agen_7D → DOI fijo)</h2>
-  <div class="row" style="margin-bottom:10px">
-    <label class="f" style="color:var(--tx);font-weight:600">DOI fijo (días)<input type="number" id="pDef" min="0" step="any" style="width:140px;font-size:18px;border:2px solid var(--ac)" placeholder="Ej: 30"></label>
-    <label class="f">Redondear unidades a múltiplo de<input type="number" id="pMult" min="1" step="1" value="100" style="width:120px"></label>
-    <span class="mut" id="pVtaInfo" style="flex:1"></span>
+  <h2>4. Agendamiento por DOI y tipo de material</h2>
+  <div class="mut" id="pVtaInfo" style="margin-bottom:8px"></div>
+  <div style="font-weight:600;margin-bottom:4px">DOI objetivo por tipo de material</div>
+  <div id="pFalta" class="aviso">⚠ Escribe el <b>DOI objetivo</b> de cada tipo de material (o un DOI general) para calcular el agendamiento.</div>
+  <div class="tw" style="max-height:340px"><table id="tCrit"><tr><td class="mut">Carga el archivo en el paso 1: aquí aparecerá cada tipo de material con su casilla de DOI.</td></tr></table></div>
+  <div class="row" style="margin:10px 0">
+    <label class="f">DOI general (tipos sin DOI propio)<input type="number" id="pDef" min="0" step="any" style="width:140px" placeholder="opcional"></label>
+    <label class="f">Redondear a múltiplo de<input type="number" id="pMult" min="1" step="1" value="100" style="width:120px"></label>
   </div>
-  <div id="pFalta" class="aviso">⚠ Escribe el <b>DOI fijo</b> arriba para calcular el agendamiento.</div>
-  <div class="mut" style="margin-bottom:4px">Opcional: un DOI distinto por tipo de material (vacío = usa el DOI fijo).</div>
-  <div class="tw" style="max-height:300px"><table id="tCrit"><tr><td class="mut">Carga el archivo en el paso 1 para ver los tipos de material.</td></tr></table></div>
-  <div class="kpis" id="pKpis" style="margin:10px 0"></div>
+<div class="kpis" id="pKpis" style="margin:10px 0"></div>
   <div class="row" style="justify-content:space-between;margin-bottom:6px">
     <label class="mut" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pSolo" checked> Solo filas que necesitan unidades</label>
-    <button id="pExp">⬇ Exportar Excel con AGEN ajustado (todas las filas filtradas)</button>
+    <button id="pExp">⬇ Exportar agenda (Excel)</button>
   </div>
   <div class="tw"><table id="tPlan"></table></div>
   <div class="mut" id="pPie" style="margin-top:6px"></div>
@@ -431,7 +431,7 @@ function pintarTabla(){
     return `<td class="${esNum?'num':''}">${esc(n && v !== '' ? fmt(num(v)) : typeof v === 'number' ? v.toLocaleString('es-CL') : v)}</td>`; };
   const nAg = hayPlan ? f.filter(r => (pm.get(r) || {}).add > 0).length : 0;
   $('detNota').textContent = !hayPlan ? '' : nAg ? `${nAg.toLocaleString('es-CL')} puntos de venta a agendar (en verde). Las 3 primeras columnas son el cálculo del paso 4${m.agen ? '; ' + m.agen + ' ya incluye lo agendado' : ''}.`
-    : S.plan.some(x => x.c.estado === 'Sin objetivo') ? '⚠ Falta el DOI fijo: escríbelo en el paso 4 para calcular el agendamiento.' : 'Ningún punto de venta está bajo el DOI fijo.';
+    : S.plan.some(x => x.c.estado === 'Sin objetivo') ? '⚠ Falta el DOI objetivo de algún tipo de material: escríbelo en el paso 4.' : 'Ningún punto de venta está bajo su DOI objetivo.';
   const thCalc = hayPlan ? ['DOI actual', 'A agendar', 'DOI final'].map(t => `<th class="num">${t}</th>`).join('') : '';
   $('tRes').innerHTML = `<thead><tr>${thCalc}${cols.map(c => `<th data-c="${esc(c)}" class="${isN(c)?'num':''}">${esc(c)}${flecha(c)}</th>`).join('')}</tr></thead><tbody>` +
     f.slice(0, MAXF).map(r => `<tr>${calc(r)}${cols.map(c => celda(r, c)).join('')}</tr>`).join('') + '</tbody>';
@@ -516,9 +516,8 @@ function pintarPlan(){
   }
   const fCob = m.libre ? `(${m.libre}${m.reserva ? ' − ' + m.reserva : ''}${m.transito ? ' + ' + m.transito : ''})` : m.real ? `(${m.real} + ${m.agen || 'Agen'})` : m.doi;
   const vd = `${m.vta}${diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : ''}`;
-  $('pVtaInfo').textContent = m.vta ? `Si ${m.doi || 'DOI'} < DOI fijo → A agendar = (${vd}) × (DOI fijo − ${m.doi || `DOI ${fCob} ÷ venta diaria`}), redondeado hacia arriba a múltiplo de ${multDe()}.`
+  $('pVtaInfo').textContent = m.vta ? `Regla: si ${m.doi || 'DOI'} < DOI objetivo del tipo → A agendar = (${vd}) × (DOI objetivo − ${m.doi || `DOI ${fCob} ÷ venta diaria`}), redondeado hacia arriba a múltiplo de ${multDe()}.`
     : '⚠ Asigna la columna de Ventas en el paso 2 para calcular el DOI.';
-  $('pFalta').hidden = !(P.def === undefined || P.def === '') || Object.keys(P.obj).length > 0;
   S.plan = S.filtradas.map(r => ({r, c: calcFila(r)}));
   S.plan.forEach(x => S.pm.set(x.r, x.c));
   const g = new Map(), est = {};
@@ -527,15 +526,18 @@ function pintarPlan(){
   const firma = tipos.join('\u0001') + '|' + m.tipo;
   if ($('tCrit').dataset.firma !== firma){ // reconstruir solo si cambian los tipos (no pierde el foco al escribir)
     $('tCrit').dataset.firma = firma;
-    $('tCrit').innerHTML = `<tr><th>${esc(m.tipo || 'Tipo de material')}</th><th class="num">Filas</th><th class="num">DOI prom.</th><th class="num">DOI fijo</th><th class="num">Bajo el DOI fijo</th><th class="num">Unid. a agendar</th></tr>` +
-      tipos.map((t,i) => `<tr><td>${esc(t)}</td><td class="num" id="cn${i}"></td><td class="num" id="cd${i}"></td><td class="num"><input type="number" min="0" step="any" data-t="${esc(t)}" value="${esc(Object.hasOwn(P.obj, t) ? P.obj[t] : '')}" style="width:90px;text-align:right"></td><td class="num" id="cb${i}"></td><td class="num"><b id="ca${i}"></b></td></tr>`).join('');
+    $('tCrit').innerHTML = `<tr><th>${esc(m.tipo || 'Tipo de material')}</th><th class="num">DOI objetivo</th><th class="num">Filas</th><th class="num">DOI prom. actual</th><th class="num">Puntos a agendar</th><th class="num">Unid. a agendar</th></tr>` +
+      tipos.map((t,i) => `<tr><td><b>${esc(t)}</b></td><td class="num"><input type="number" min="0" step="any" data-t="${esc(t)}" value="${esc(Object.hasOwn(P.obj, t) ? P.obj[t] : '')}" aria-label="DOI objetivo ${esc(t)}" style="width:110px;text-align:right;font-size:16px;border:2px solid var(--ac)"></td><td class="num" id="cn${i}"></td><td class="num" id="cd${i}"></td><td class="num" id="cb${i}"></td><td class="num"><b id="ca${i}"></b></td></tr>`).join('');
     $('tCrit').querySelectorAll('input[data-t]').forEach(inp => inp.onchange = () => { if (inp.value === '') delete P.obj[inp.dataset.t]; else P.obj[inp.dataset.t] = +inp.value; guardarP(); pintarPlan(); pintarTabla(); });
   }
   tipos.forEach((t,i) => { const o = g.get(t); $('cn'+i).textContent = o.n.toLocaleString('es-CL'); $('cd'+i).textContent = o.nd ? fmt(o.sd / o.nd) : '—'; $('cb'+i).textContent = o.bajo.toLocaleString('es-CL'); $('ca'+i).textContent = fmt(o.add); });
   $('tCrit').querySelectorAll('input[data-t]').forEach(inp => inp.placeholder = P.def !== undefined && P.def !== '' ? String(P.def) : '—');
   const cnt = e => est[e] || 0;
+  const faltan = tipos.filter(t => objDe(t) === null);
+  $('pFalta').hidden = !faltan.length;
+  if (faltan.length) $('pFalta').textContent = `⚠ Falta DOI objetivo para: ${faltan.join(', ')}. Escríbelo en la tabla (o usa el DOI general).`;
   const totAdd = [...g.values()].reduce((s,o) => s + o.add, 0);
-  $('pKpis').innerHTML = [['Puntos a agendar', cnt('Agendar')], ['Unidades a agendar', fmt(totAdd)], ['OK (≥ DOI fijo)', cnt('OK')], ['Sin objetivo', cnt('Sin objetivo')], ['Sin venta', cnt('Sin venta')], ['DOI inválido', cnt('DOI inválido')]]
+  $('pKpis').innerHTML = [['Puntos a agendar', cnt('Agendar')], ['Unidades a agendar', fmt(totAdd)], ['OK (≥ DOI objetivo)', cnt('OK')], ['Sin objetivo', cnt('Sin objetivo')], ['Sin venta', cnt('Sin venta')], ['DOI inválido', cnt('DOI inválido')]]
     .map(([t,v]) => `<div class="kpi"><b>${esc(typeof v === 'number' ? v.toLocaleString('es-CL') : v)}</b><span>${esc(t)}</span></div>`).join('');
   pintarTablaPlan();
 }
@@ -543,7 +545,7 @@ function colsPlan(){ const m = S.map; return [...new Set(colsId().concat([m.cana
 function filasPlan(){ return (S.plan || []).filter(x => !$('pSolo').checked || x.c.estado === 'Agendar').sort((a,b) => b.c.add - a.c.add); }
 function pintarTablaPlan(){
   const m = S.map, cols = colsPlan(), f = filasPlan();
-  const ex = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI fijo', 'A agendar', 'Agen nuevo', 'DOI final', 'Estado'];
+  const ex = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'A agendar', 'Agen nuevo', 'DOI final', 'Estado'];
   $('tPlan').innerHTML = `<thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ex.map(c => `<th class="num">${c}</th>`).join('')}</tr></thead><tbody>` +
     f.slice(0, MAXF).map(({r, c}) => `<tr>${cols.map(k => `<td>${esc(r[k])}</td>`).join('')}<td class="num">${fmt(c.vta)}</td><td class="num">${c.doi === null ? '—' : fmt(c.doi)}</td><td class="num">${c.add ? fmt(c.obj - c.doi) : '—'}</td><td class="num">${c.obj === null ? '—' : fmt(c.obj)}</td><td class="num"><b>${c.add ? '+' + fmt(c.add) : '0'}</b></td><td class="num">${fmt(c.nuevoAgen)}</td><td class="num">${c.nuevoDoi === null ? '—' : fmt(c.nuevoDoi)}</td><td class="num"><span class="pill">${esc(c.estado)}</span></td></tr>`).join('') + '</tbody>';
   $('pPie').textContent = f.length > MAXF ? `Mostrando ${MAXF} de ${f.length.toLocaleString('es-CL')} filas. Exporta para verlas todas.` : `${f.length.toLocaleString('es-CL')} filas.`;
@@ -554,7 +556,7 @@ $('pSolo').onchange = pintarTablaPlan;
 $('pExp').onclick = () => {
   const m = S.map, f = (S.plan || []).slice().sort((a,b) => b.c.add - a.c.add); // siempre todas las filas filtradas
   if (!f.length){ avisar('No hay filas para exportar con el criterio actual.', true); return; }
-  const X = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI fijo', 'Agen original', 'A agendar', 'DOI final', 'Estado plan DOI'].map(colLibre);
+  const X = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'Agen original', 'A agendar', 'DOI final', 'Estado plan DOI'].map(colLibre);
   const cols = S.hdr.concat(X);
   const datos = f.map(({r, c}) => { const o = {}; S.hdr.forEach(h => o[h] = r[h]);
     if (m.agen) o[m.agen] = c.nuevoAgen;
@@ -562,11 +564,20 @@ $('pExp').onclick = () => {
     [Math.round(c.vta * 1000) / 1000, r2(c.doi), c.add ? r2(c.obj - c.doi) : '', c.obj ?? '', c.agen, c.add, r2(c.nuevoDoi), c.estado].forEach((v,i) => o[X[i]] = v);
     return o; });
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos, {header:cols}), 'Plan DOI');
+  // Hoja "Agenda": solo lo que hay que agendar, columnas justas
+  const cA = [...new Set([m.mat, ...colsId(), m.tipo, m.suc, m.canal].filter(Boolean))];
+  const XA = ['DOI actual', 'DOI objetivo', 'Venta diaria', 'A agendar'];
+  const agenda = f.filter(x => x.c.add > 0).map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = typeof r[h] === 'string' ? r[h].trim() : r[h]);
+    [Math.round(c.doi * 100) / 100, c.obj, Math.round(c.vta * 100) / 100, c.add].forEach((v,i) => o[XA[i]] = v); return o; });
+  if (agenda.length){
+    agenda.push(Object.fromEntries([[cA[0] || XA[0], 'TOTAL'], ['A agendar', agenda.reduce((s,x) => s + x['A agendar'], 0)]]));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agenda, {header: cA.concat(XA)}), 'Agenda');
+  } else avisar('Ningún punto de venta para agendar: se exporta solo el plan completo.', true);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos, {header:cols}), 'Plan completo');
   const tipos = [...new Set(S.plan.map(x => tipoDe(x.r)))].sort();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tipo de material', 'DOI fijo'], ...tipos.map(t => [t, objDe(t) ?? '(sin objetivo)']), [], ['Columna AGEN', m.agen ? m.agen + ' (ya incluye las unidades agregadas)' : '(no asignada)'], ['Venta diaria', m.vta ? m.vta + (diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : '') : '(no asignada)'], ['Regla', $('pVtaInfo').textContent], ['Múltiplo', multDe()], ['Archivo origen', S.nombre], ['Generado', new Date().toLocaleString('es-CL')]]), 'Criterio');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tipo de material', 'DOI objetivo'], ...tipos.map(t => [t, objDe(t) ?? '(sin objetivo)']), [], ['Columna AGEN', m.agen ? m.agen + ' (ya incluye las unidades agregadas)' : '(no asignada)'], ['Venta diaria', m.vta ? m.vta + (diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : '') : '(no asignada)'], ['Regla', $('pVtaInfo').textContent], ['Múltiplo', multDe()], ['Archivo origen', S.nombre], ['Generado', new Date().toLocaleString('es-CL')]]), 'Criterio');
   const d = new Date(), p = n => String(n).padStart(2,'0');
-  descargar(wb, `plan_doi_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.xlsx`);
+  descargar(wb, `agenda_doi_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.xlsx`);
 };
 </script>
 </body>
