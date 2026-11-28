@@ -491,7 +491,8 @@ function calcFila(r){
   const vta = m.vta ? num(r[m.vta]) / diasDe(m.vta) : 0;
   const o = {camp: dc !== null, doi:null, agen, obj, vta, add:0, nuevoAgen:agen, nuevoDoi:null, estado:''};
   if (!(vta > 0)){ o.estado = 'Sin venta'; return o; }
-  if (m.doi){ if (esNumero(r[m.doi])) o.doi = num(r[m.doi]); }
+  // "-" es el cero del formato contabilidad de Excel (sin stock): DOI = 0
+  if (m.doi){ const dv = String(r[m.doi] ?? '').trim(); if (esNumero(r[m.doi])) o.doi = num(r[m.doi]); else if (/^[-–—]$/.test(dv)) o.doi = 0; }
   else { const cob = coberturaDe(r); if (cob !== null) o.doi = cob / vta; }
   if (o.doi === null){ o.estado = 'DOI inválido'; return o; }
   o.nuevoDoi = o.doi;
