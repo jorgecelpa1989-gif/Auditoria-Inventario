@@ -594,14 +594,13 @@ $('pExp').onclick = () => {
     [Math.round(c.vta * 1000) / 1000, r2(c.doi), c.add ? r2(c.obj - c.doi) : '', c.obj ?? '', c.mult || '', c.agen, c.add, r2(c.nuevoDoi), c.estado].forEach((v,i) => o[X[i]] = v);
     return o; });
   const wb = XLSX.utils.book_new();
-  // Hoja "Agenda": solo lo que hay que agendar, columnas justas
-  const cA = [...new Set([m.mat, ...colsId(), m.tipo, colAlmacen(), m.suc, m.canal].filter(Boolean))];
-  const XA = ['DOI actual', 'DOI objetivo', 'Venta diaria', 'MULT', 'A agendar'];
-  const agenda = f.filter(x => x.c.add > 0).map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = typeof r[h] === 'string' ? r[h].trim() : r[h]);
-    [Math.round(c.doi * 100) / 100, c.obj, Math.round(c.vta * 100) / 100, c.mult, c.add].forEach((v,i) => o[XA[i]] = v); return o; });
+  // Hoja "Agenda": solo lo que hay que agendar. Orden pedido: Almacén, Denominación, Material, Texto breve, A agendar, MAT, Canal, Segm_SKU
+  const AG = 'A agendar', hd = re => S.hdr.find(h => re.test(norm(h)) && h !== m.mat) || '';
+  const cA = [...new Set([colAlmacen(), m.suc, m.mat, hd(/texto|descrip/), AG, m.tipo, m.canal, hd(/segm.*sku/) || hd(/sku/)].filter(Boolean))];
+  const agenda = f.filter(x => x.c.add > 0).map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = h === AG ? c.add : typeof r[h] === 'string' ? r[h].trim() : r[h]); return o; });
   if (agenda.length){
-    agenda.push(Object.fromEntries([[cA[0] || XA[0], 'TOTAL'], ['A agendar', agenda.reduce((s,x) => s + x['A agendar'], 0)]]));
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agenda, {header: cA.concat(XA)}), 'Agenda');
+    agenda.push({[cA[0]]: 'TOTAL', [AG]: agenda.reduce((s,x) => s + x[AG], 0)});
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agenda, {header: cA}), 'Agenda');
   } else avisar('Ningún punto de venta para agendar: se exporta solo el plan completo.', true);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos, {header:cols}), 'Plan completo');
   const tipos = [...new Set(S.plan.map(x => tipoDe(x.r)))].sort();
