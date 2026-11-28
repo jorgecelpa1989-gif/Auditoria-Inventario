@@ -32,6 +32,9 @@ button:disabled{opacity:.5;cursor:default}
 .ms input.q{width:100%;margin-bottom:4px;padding:4px 6px;font-size:12px}
 .ms .lst{max-height:170px;overflow:auto;font-size:13px}
 .ms .lst label{display:flex;gap:6px;align-items:center;padding:1px 0;cursor:pointer}
+.ms table.tm th,.ms table.tm td{padding:3px 4px;white-space:nowrap}
+.ms table.tm th{position:static;background:#fff8c5;cursor:default}
+.ms table.tm input{width:70px;padding:3px 6px;text-align:right;background:#fff8c5;border:1px solid #d9b800}
 .ms .lst label span.n{margin-left:auto;color:var(--mut);font-size:11px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .kpi{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px}
@@ -104,6 +107,7 @@ td.ag small{font-weight:400;color:var(--mut)}
     <div class="ms" id="msCanal"></div>
     <div class="ms" id="msSuc"></div>
     <div class="ms" id="msTipo"></div>
+    <div class="ms" id="msMult"></div>
   </div>
 </section>
 
@@ -342,6 +346,7 @@ function construirFiltros(){
       upd(); aplicar();
     });
   }
+  construirMult();
 }
 function toggleRango(){ document.querySelectorAll('.rng').forEach(e => e.classList.toggle('hidden', $('fStock').value !== 'rango')); }
 $('fVig').onchange = () => { guardar(); aplicar(); };
@@ -501,7 +506,7 @@ function calcFila(r){
   o.nuevoDoi = o.doi;
   if (obj === null){ o.estado = 'Sin objetivo'; return o; }
   if (o.doi >= obj){ o.estado = 'OK'; return o; }
-  const mult = multDe();
+  const mult = multPara(r); o.mult = mult;
   o.add = Math.ceil((obj - o.doi) * vta / mult - 1e-9) * mult;
   o.nuevoAgen = agen + o.add; o.nuevoDoi = o.doi + o.add / vta; o.estado = 'Agendar';
   return o;
@@ -516,7 +521,7 @@ function pintarPlan(){
   }
   const fCob = m.libre ? `(${m.libre}${m.reserva ? ' − ' + m.reserva : ''}${m.transito ? ' + ' + m.transito : ''})` : m.real ? `(${m.real} + ${m.agen || 'Agen'})` : m.doi;
   const vd = `${m.vta}${diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : ''}`;
-  $('pVtaInfo').textContent = m.vta ? `Regla: si ${m.doi || 'DOI'} < DOI objetivo del tipo → A agendar = (${vd}) × (DOI objetivo − ${m.doi || `DOI ${fCob} ÷ venta diaria`}), redondeado hacia arriba a múltiplo de ${multDe()}.`
+  $('pVtaInfo').textContent = m.vta ? `Regla: si ${m.doi || 'DOI'} < DOI objetivo del tipo → A agendar = (${vd}) × (DOI objetivo − ${m.doi || `DOI ${fCob} ÷ venta diaria`}), redondeado hacia arriba al MULT (paso 3) en los 4 materiales fijos y a múltiplo de ${multDe()} en el resto.`
     : '⚠ Asigna la columna de Ventas en el paso 2 para calcular el DOI.';
   S.plan = S.filtradas.map(r => ({r, c: calcFila(r)}));
   S.plan.forEach(x => S.pm.set(x.r, x.c));
@@ -545,40 +550,63 @@ function colsPlan(){ const m = S.map; return [...new Set(colsId().concat([m.cana
 function filasPlan(){ return (S.plan || []).filter(x => !$('pSolo').checked || x.c.estado === 'Agendar').sort((a,b) => b.c.add - a.c.add); }
 function pintarTablaPlan(){
   const m = S.map, cols = colsPlan(), f = filasPlan();
-  const ex = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'A agendar', 'Agen nuevo', 'DOI final', 'Estado'];
+  const ex = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'MULT', 'A agendar', 'Agen nuevo', 'DOI final', 'Estado'];
   $('tPlan').innerHTML = `<thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ex.map(c => `<th class="num">${c}</th>`).join('')}</tr></thead><tbody>` +
-    f.slice(0, MAXF).map(({r, c}) => `<tr>${cols.map(k => `<td>${esc(r[k])}</td>`).join('')}<td class="num">${fmt(c.vta)}</td><td class="num">${c.doi === null ? '—' : fmt(c.doi)}</td><td class="num">${c.add ? fmt(c.obj - c.doi) : '—'}</td><td class="num">${c.obj === null ? '—' : fmt(c.obj)}</td><td class="num"><b>${c.add ? '+' + fmt(c.add) : '0'}</b></td><td class="num">${fmt(c.nuevoAgen)}</td><td class="num">${c.nuevoDoi === null ? '—' : fmt(c.nuevoDoi)}</td><td class="num"><span class="pill">${esc(c.estado)}</span></td></tr>`).join('') + '</tbody>';
+    f.slice(0, MAXF).map(({r, c}) => `<tr>${cols.map(k => `<td>${esc(r[k])}</td>`).join('')}<td class="num">${fmt(c.vta)}</td><td class="num">${c.doi === null ? '—' : fmt(c.doi)}</td><td class="num">${c.add ? fmt(c.obj - c.doi) : '—'}</td><td class="num">${c.obj === null ? '—' : fmt(c.obj)}</td><td class="num">${c.mult || '—'}</td><td class="num"><b>${c.add ? '+' + fmt(c.add) : '0'}</b></td><td class="num">${fmt(c.nuevoAgen)}</td><td class="num">${c.nuevoDoi === null ? '—' : fmt(c.nuevoDoi)}</td><td class="num"><span class="pill">${esc(c.estado)}</span></td></tr>`).join('') + '</tbody>';
   $('pPie').textContent = f.length > MAXF ? `Mostrando ${MAXF} de ${f.length.toLocaleString('es-CL')} filas. Exporta para verlas todas.` : `${f.length.toLocaleString('es-CL')} filas.`;
 }
 $('pDef').onchange = () => { P.def = $('pDef').value === '' ? '' : +$('pDef').value; guardarP(); $('pFalta').hidden = P.def !== '' || Object.keys(P.obj).length > 0; if (S.filas.length){ pintarPlan(); pintarTabla(); } };
-$('pMult').onchange = () => { P.mult = Math.max(1, Math.round(+$('pMult').value) || 100); $('pMult').value = P.mult; guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); } };
+$('pMult').onchange = () => { P.mult = Math.max(1, Math.round(+$('pMult').value) || 100); $('pMult').value = P.mult; guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); construirMult(); } };
 $('pSolo').onchange = pintarTablaPlan;
 $('pExp').onclick = () => {
   const m = S.map, f = (S.plan || []).slice().sort((a,b) => b.c.add - a.c.add); // siempre todas las filas filtradas
   if (!f.length){ avisar('No hay filas para exportar con el criterio actual.', true); return; }
-  const X = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'Agen original', 'A agendar', 'DOI final', 'Estado plan DOI'].map(colLibre);
+  const X = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'MULT', 'Agen original', 'A agendar', 'DOI final', 'Estado plan DOI'].map(colLibre);
   const cols = S.hdr.concat(X);
   const datos = f.map(({r, c}) => { const o = {}; S.hdr.forEach(h => o[h] = r[h]);
     if (m.agen) o[m.agen] = c.nuevoAgen;
     const r2 = v => v === null ? '' : Math.round(v * 100) / 100;
-    [Math.round(c.vta * 1000) / 1000, r2(c.doi), c.add ? r2(c.obj - c.doi) : '', c.obj ?? '', c.agen, c.add, r2(c.nuevoDoi), c.estado].forEach((v,i) => o[X[i]] = v);
+    [Math.round(c.vta * 1000) / 1000, r2(c.doi), c.add ? r2(c.obj - c.doi) : '', c.obj ?? '', c.mult || '', c.agen, c.add, r2(c.nuevoDoi), c.estado].forEach((v,i) => o[X[i]] = v);
     return o; });
   const wb = XLSX.utils.book_new();
   // Hoja "Agenda": solo lo que hay que agendar, columnas justas
   const cA = [...new Set([m.mat, ...colsId(), m.tipo, m.suc, m.canal].filter(Boolean))];
-  const XA = ['DOI actual', 'DOI objetivo', 'Venta diaria', 'A agendar'];
+  const XA = ['DOI actual', 'DOI objetivo', 'Venta diaria', 'MULT', 'A agendar'];
   const agenda = f.filter(x => x.c.add > 0).map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = typeof r[h] === 'string' ? r[h].trim() : r[h]);
-    [Math.round(c.doi * 100) / 100, c.obj, Math.round(c.vta * 100) / 100, c.add].forEach((v,i) => o[XA[i]] = v); return o; });
+    [Math.round(c.doi * 100) / 100, c.obj, Math.round(c.vta * 100) / 100, c.mult, c.add].forEach((v,i) => o[XA[i]] = v); return o; });
   if (agenda.length){
     agenda.push(Object.fromEntries([[cA[0] || XA[0], 'TOTAL'], ['A agendar', agenda.reduce((s,x) => s + x['A agendar'], 0)]]));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agenda, {header: cA.concat(XA)}), 'Agenda');
   } else avisar('Ningún punto de venta para agendar: se exporta solo el plan completo.', true);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(datos, {header:cols}), 'Plan completo');
   const tipos = [...new Set(S.plan.map(x => tipoDe(x.r)))].sort();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tipo de material', 'DOI objetivo'], ...tipos.map(t => [t, objDe(t) ?? '(sin objetivo)']), [], ['Columna AGEN', m.agen ? m.agen + ' (ya incluye las unidades agregadas)' : '(no asignada)'], ['Venta diaria', m.vta ? m.vta + (diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : '') : '(no asignada)'], ['Regla', $('pVtaInfo').textContent], ['Múltiplo', multDe()], ['Archivo origen', S.nombre], ['Generado', new Date().toLocaleString('es-CL')]]), 'Criterio');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tipo de material', 'DOI objetivo'], ...tipos.map(t => [t, objDe(t) ?? '(sin objetivo)']), [], ['Columna AGEN', m.agen ? m.agen + ' (ya incluye las unidades agregadas)' : '(no asignada)'], ['Venta diaria', m.vta ? m.vta + (diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : '') : '(no asignada)'], ['Regla', $('pVtaInfo').textContent], ['Múltiplo general', multDe()], ['MULT por material', Object.entries(multMat()).map(([k,v]) => k + '=' + v).join(', ')], ['Archivo origen', S.nombre], ['Generado', new Date().toLocaleString('es-CL')]]), 'Criterio');
   const d = new Date(), p = n => String(n).padStart(2,'0');
   descargar(wb, `agenda_doi_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.xlsx`);
 };
+
+// ===== Módulo MULT (paso 3): 4 materiales fijos con múltiplo de agendamiento editable =====
+// El resto de materiales usa el múltiplo general (paso 4).
+const MULT_FIJOS = [['TSCL4GR8PLUS0003', 100], ['TACL4GPL49900003', 10], ['TACL4GPL79900003', 10], ['TAGCLQT25LUC0000', 25]];
+function multMat(){
+  const g = P.multMat && typeof P.multMat === 'object' ? P.multMat : {};
+  return Object.fromEntries(MULT_FIJOS.map(([k, v]) => [k, Math.round(+g[k]) >= 1 ? Math.round(+g[k]) : v]));
+}
+// Múltiplo para una fila: el MULT si es uno de los 4 materiales fijos; si no, el general
+function multPara(r){ const m = S.map, k = m.mat ? String(r[m.mat]).trim().toUpperCase() : ''; const MM = multMat(); return Object.hasOwn(MM, k) ? MM[k] : multDe(); }
+function construirMult(){
+  const box = $('msMult'), m = S.map, MM = multMat(), desc = {};
+  const dCol = S.hdr.find(h => /texto|descrip/i.test(norm(h)));
+  if (m.mat && dCol) S.filas.forEach(r => { const k = String(r[m.mat]).trim().toUpperCase(); if (Object.hasOwn(MM, k) && !desc[k]) desc[k] = String(r[dCol]).trim(); });
+  box.innerHTML = `<div class="hd">MULT por material <small>${MULT_FIJOS.length} fijos</small></div>
+    <table class="tm"><tr><th>Material</th><th class="num">MULT</th></tr>${MULT_FIJOS.map(([k]) => `<tr title="${esc(desc[k] || '')}"><td>${esc(k)}${desc[k] ? `<div class="mut" style="font-size:11px;white-space:normal">${esc(desc[k])}</div>` : ''}</td><td class="num"><input type="number" min="1" step="1" data-mat="${esc(k)}" value="${MM[k]}" aria-label="MULT ${esc(k)}"></td></tr>`).join('')}</table>
+    <div class="mut" style="margin-top:4px">Los demás materiales: múltiplo general (${multDe()}).</div>`;
+  box.querySelectorAll('input[data-mat]').forEach(i => i.onchange = () => {
+    const v = Math.round(+i.value), def = MULT_FIJOS.find(x => x[0] === i.dataset.mat)[1];
+    P.multMat = {...multMat(), [i.dataset.mat]: v >= 1 ? v : def}; i.value = P.multMat[i.dataset.mat];
+    guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); } });
+}
+construirMult();
 </script>
 </body>
 </html>
