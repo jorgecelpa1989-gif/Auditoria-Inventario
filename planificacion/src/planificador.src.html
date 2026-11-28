@@ -46,6 +46,7 @@ th,td{padding:5px 8px;border-bottom:1px solid #eef1f4;white-space:nowrap;text-al
 th{position:sticky;top:0;background:#eef2f7;cursor:pointer;user-select:none;z-index:1}
 td.num,th.num{text-align:right}
 tr:hover td{background:#f7fafd}
+button.pend{background:var(--warn);border-color:var(--warn)}
 div.aviso{background:#fff4e0;border:1px solid #f0c070;color:#7a4a00;border-radius:6px;padding:8px 10px;margin-bottom:8px}
 td.ag{background:#e7f6ec;color:#155e34;font-weight:600}
 td.ag small{font-weight:400;color:var(--mut)}
@@ -112,7 +113,10 @@ td.ag small{font-weight:400;color:var(--mut)}
 </section>
 
 <section class="card" id="cardPlan">
-  <h2>4. Agendamiento por DOI y tipo de material</h2>
+  <div class="row" style="justify-content:space-between;margin-bottom:6px">
+    <h2 style="margin:0">4. Agendamiento por DOI y tipo de material</h2>
+    <div class="row" style="align-items:center"><span class="mut" id="pPend" hidden>Hay cambios sin aplicar</span><button id="pAct">🔄 Actualizar</button></div>
+  </div>
   <div class="mut" id="pVtaInfo" style="margin-bottom:8px"></div>
   <div style="font-weight:600;margin-bottom:4px">DOI objetivo por tipo de material</div>
   <div id="pFalta" class="aviso">⚠ Escribe el <b>DOI objetivo</b> de cada tipo de material (o un DOI general) para calcular el agendamiento.</div>
@@ -484,16 +488,18 @@ function calcFila(r){
   o.nuevoDoi = o.doi;
   if (obj === null){ o.estado = 'Sin objetivo'; return o; }
   if (o.doi >= obj){ o.estado = 'OK'; return o; }
-  const mult = multPara(r, S.mmCache || multMat()); o.mult = mult;
+  const mult = multPara(r, S.mmCache || multMat()), g = multDe(); o.mult = mult;
   o.add = Math.ceil((obj - o.doi) * vta / mult - 1e-9) * mult;
+  o.addGeneral = Math.ceil((obj - o.doi) * vta / g - 1e-9) * g;
   o.nuevoAgen = agen + o.add; o.nuevoDoi = o.doi + o.add / vta; o.estado = 'Agendar';
   return o;
 }
 function pintarPlan(){
   const m = S.map;
+  $('pAct').classList.remove('pend'); $('pPend').hidden = true; // todo recálculo aplica lo pendiente
   S.pm = new WeakMap();
   if (!m.doi && !m.libre && !m.real){
-    S.plan = [];
+    S.plan = []; S.efectoMult = null; pintarEfectoMult();
     $('tCrit').innerHTML = '<tr><td class="mut">Asigna Libre utilización (o DOI) en el paso 2.</td></tr>'; $('tCrit').dataset.firma = '';
     ['tPlan','pKpis'].forEach(id => $(id).innerHTML = ''); $('pPie').textContent = ''; $('pVtaInfo').textContent = ''; return;
   }
@@ -513,16 +519,21 @@ function pintarPlan(){
     $('tCrit').dataset.firma = firma;
     $('tCrit').innerHTML = `<tr><th>${esc(m.tipo || 'Tipo de material')}</th><th class="num">DOI objetivo</th><th class="num">Filas</th><th class="num">DOI prom. actual</th><th class="num">Puntos a agendar</th><th class="num">Unid. a agendar</th></tr>` +
       tipos.map((t,i) => `<tr><td><b>${esc(t)}</b></td><td class="num"><input type="number" min="0" step="any" data-t="${esc(t)}" value="${esc(Object.hasOwn(P.obj, t) ? P.obj[t] : '')}" aria-label="DOI objetivo ${esc(t)}" style="width:110px;text-align:right;font-size:16px;border:2px solid var(--ac)"></td><td class="num" id="cn${i}"></td><td class="num" id="cd${i}"></td><td class="num" id="cb${i}"></td><td class="num"><b id="ca${i}"></b></td></tr>`).join('');
-    $('tCrit').querySelectorAll('input[data-t]').forEach(inp => inp.onchange = () => { if (inp.value === '') delete P.obj[inp.dataset.t]; else P.obj[inp.dataset.t] = +inp.value; guardarP(); pintarPlan(); pintarTabla(); });
+    $('tCrit').querySelectorAll('input[data-t]').forEach(inp => { inp.oninput = () => { if (inp.value === '') delete P.obj[inp.dataset.t]; else P.obj[inp.dataset.t] = +inp.value; guardarP(); pendiente(); }; inp.onkeydown = e => { if (e.key === 'Enter') actualizar(); }; });
   }
   tipos.forEach((t,i) => { const o = g.get(t); $('cn'+i).textContent = o.n.toLocaleString('es-CL'); $('cd'+i).textContent = o.nd ? fmt(o.sd / o.nd) : '—'; $('cb'+i).textContent = o.bajo.toLocaleString('es-CL'); $('ca'+i).textContent = fmt(o.add); });
   $('tCrit').querySelectorAll('input[data-t]').forEach(inp => inp.placeholder = P.def !== undefined && P.def !== '' ? String(P.def) : '—');
   const cnt = e => est[e] || 0;
+  // Efecto del módulo MULT: diferencia contra redondear todo al múltiplo general
+  const conMult = S.plan.filter(x => x.c.add > 0 && x.c.mult !== multDe());
+  const ajuste = conMult.reduce((s,x) => s + x.c.add - x.c.addGeneral, 0);
+  S.efectoMult = {filas: conMult.length, ajuste};
+  pintarEfectoMult();
   const faltan = tipos.filter(t => objDe(t) === null);
   $('pFalta').hidden = !faltan.length;
   if (faltan.length) $('pFalta').textContent = `⚠ Falta DOI objetivo para: ${faltan.join(', ')}. Escríbelo en la tabla (o usa el DOI general).`;
   const totAdd = [...g.values()].reduce((s,o) => s + o.add, 0);
-  $('pKpis').innerHTML = [['Puntos a agendar', cnt('Agendar')], ['Unidades a agendar', fmt(totAdd)], ['OK (≥ DOI objetivo)', cnt('OK')], ['Sin objetivo', cnt('Sin objetivo')], ['Sin venta', cnt('Sin venta')], ['DOI inválido', cnt('DOI inválido')]]
+  $('pKpis').innerHTML = [['Puntos a agendar', cnt('Agendar')], ['Unidades a agendar', fmt(totAdd)], ['Ajuste por MULT (vs múltiplo general)', (ajuste > 0 ? '+' : '') + fmt(ajuste)], ['OK (≥ DOI objetivo)', cnt('OK')], ['Sin objetivo', cnt('Sin objetivo')], ['Sin venta', cnt('Sin venta')], ['DOI inválido', cnt('DOI inválido')]]
     .map(([t,v]) => `<div class="kpi"><b>${esc(typeof v === 'number' ? v.toLocaleString('es-CL') : v)}</b><span>${esc(t)}</span></div>`).join('');
   pintarTablaPlan();
 }
@@ -535,10 +546,20 @@ function pintarTablaPlan(){
     f.slice(0, MAXF).map(({r, c}) => `<tr>${cols.map(k => `<td>${esc(r[k])}</td>`).join('')}<td class="num">${fmt(c.vta)}</td><td class="num">${c.doi === null ? '—' : fmt(c.doi)}</td><td class="num">${c.add ? fmt(c.obj - c.doi) : '—'}</td><td class="num">${c.obj === null ? '—' : fmt(c.obj)}</td><td class="num">${c.mult || '—'}</td><td class="num"><b>${c.add ? '+' + fmt(c.add) : '0'}</b></td><td class="num">${fmt(c.nuevoAgen)}</td><td class="num">${c.nuevoDoi === null ? '—' : fmt(c.nuevoDoi)}</td><td class="num"><span class="pill">${esc(c.estado)}</span></td></tr>`).join('') + '</tbody>';
   $('pPie').textContent = f.length > MAXF ? `Mostrando ${MAXF} de ${f.length.toLocaleString('es-CL')} filas. Exporta para verlas todas.` : `${f.length.toLocaleString('es-CL')} filas.`;
 }
-$('pDef').onchange = () => { P.def = $('pDef').value === '' ? '' : +$('pDef').value; guardarP(); $('pFalta').hidden = P.def !== '' || Object.keys(P.obj).length > 0; if (S.filas.length){ pintarPlan(); pintarTabla(); } };
-$('pMult').onchange = () => { P.mult = Math.max(1, Math.round(+$('pMult').value) || 100); $('pMult').value = P.mult; guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); construirMult(); } };
+$('pDef').oninput = () => { P.def = $('pDef').value === '' ? '' : +$('pDef').value; guardarP(); if (!S.filas.length) $('pFalta').hidden = P.def !== '' || Object.keys(P.obj).length > 0; pendiente(); };
+$('pDef').onkeydown = $('pMult').onkeydown = e => { if (e.key === 'Enter') actualizar(); };
+$('pMult').oninput = () => { const v = Math.round(+$('pMult').value); if (v >= 1){ P.mult = v; guardarP(); pendiente(); } };
+$('pMult').onchange = () => { $('pMult').value = multDe(); };
+// Cambios de DOI / múltiplo quedan pendientes hasta presionar "Actualizar" (o Enter)
+function pendiente(){ if (!S.filas.length) return; $('pAct').classList.add('pend'); $('pPend').hidden = false; }
+function actualizar(){
+  if (!S.filas.length){ avisar('Primero carga el archivo en el paso 1.', true); return; }
+  pintarPlan(); pintarTabla(); construirMult(); avisar('Agendamiento actualizado.');
+}
+$('pAct').onclick = actualizar;
 $('pSolo').onchange = pintarTablaPlan;
 $('pExp').onclick = () => {
+  if ($('pAct').classList.contains('pend')){ pintarPlan(); pintarTabla(); } // exporta siempre con los DOI escritos
   const m = S.map, f = (S.plan || []).slice().sort((a,b) => b.c.add - a.c.add); // siempre todas las filas filtradas
   if (!f.length){ avisar('No hay filas para exportar con el criterio actual.', true); return; }
   const X = ['Venta diaria', 'DOI actual', 'Días que faltan', 'DOI objetivo', 'MULT', 'Agen original', 'A agendar', 'DOI final', 'Estado plan DOI'].map(colLibre);
@@ -597,6 +618,17 @@ function aplicarPares(pares, origen){
   if (!n){ avisar(`No encontré columnas Material y MULT en ${origen}.`, true); return; }
   guardarMult({...multMat(), ...pares}); construirMult(); avisar(`${n} MULT cargados desde ${origen}.`);
 }
+// Texto del efecto de MULT en el módulo (paso 3)
+function pintarEfectoMult(){
+  const sg = $('msMult').querySelector('[data-general]'); if (sg) sg.textContent = multDe();
+  const el = $('msMult').querySelector('[data-efecto]'); if (!el) return;
+  const m = S.map, e = S.efectoMult; el.style.color = 'var(--ok)';
+  if (!S.filas.length || !e){ el.textContent = ''; return; }
+  const MM = multMat(), hay = m.mat && S.filas.some(r => Object.hasOwn(MM, String(r[m.mat]).trim().toUpperCase()));
+  if (!hay){ el.style.color = 'var(--warn)'; el.textContent = `⚠ Ninguno de estos materiales está en la columna «${m.mat || 'Código material'}» (paso 2): MULT no se aplica.`; return; }
+  el.textContent = e.filas ? `Afecta ${e.filas.toLocaleString('es-CL')} filas a agendar: ${e.ajuste > 0 ? '+' : ''}${fmt(e.ajuste)} u. vs múltiplo ${multDe()}.`
+    : 'Con los DOI actuales ninguna fila de estos materiales queda bajo su DOI objetivo: MULT no cambia el resultado.';
+}
 function construirMult(){
   const box = $('msMult'), m = S.map, MM = multMat(), desc = {};
   const dCol = S.hdr.find(h => /texto|descrip/i.test(norm(h)));
@@ -608,7 +640,9 @@ function construirMult(){
     <div class="pegar hidden"><textarea rows="4" style="width:100%;font:12px monospace" placeholder="Copia en Excel las columnas Material y MULT y pégalas aquí"></textarea>
       <div class="acts"><button data-a="aplicar">Aplicar</button><button class="sec" data-a="cancelar">Cancelar</button></div></div>
     <div class="lst" style="max-height:200px"><table class="tm"><tr><th>Material</th><th class="num">MULT</th></tr>${keys.map(k => `<tr title="${esc(desc[k] || '')}"><td>${esc(k)}${desc[k] ? `<div class="mut" style="font-size:11px;white-space:normal">${esc(desc[k])}</div>` : ''}</td><td class="num"><input type="number" min="1" step="1" data-mat="${esc(k)}" value="${MM[k]}" aria-label="MULT ${esc(k)}"></td></tr>`).join('')}</table></div>
-    <div class="mut" style="margin-top:4px">Los demás materiales: múltiplo general (${multDe()}).</div>`;
+    <div class="mut" style="margin-top:4px">Los demás materiales: múltiplo general (<span data-general>${multDe()}</span>).</div>
+    <div data-efecto style="margin-top:4px;font-weight:600;color:var(--ok)"></div>`;
+  pintarEfectoMult();
   box.querySelectorAll('input[data-mat]').forEach(i => i.onchange = () => {
     const k = i.dataset.mat, v = multValido(i.value), o = multMat();
     if (v) o[k] = v; else if (esFijo(k)) o[k] = MULT_FIJOS.find(x => x[0] === k)[1]; else delete o[k];
