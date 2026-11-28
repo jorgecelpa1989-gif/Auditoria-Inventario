@@ -537,7 +537,9 @@ function pintarPlan(){
     .map(([t,v]) => `<div class="kpi"><b>${esc(typeof v === 'number' ? v.toLocaleString('es-CL') : v)}</b><span>${esc(t)}</span></div>`).join('');
   pintarTablaPlan();
 }
-function colsPlan(){ const m = S.map; return [...new Set(colsId().concat([m.canal, m.suc, m.tipo].filter(Boolean)))].filter(c => ![m.doi, m.agen, m.vta, m.stock, m.libre, m.reserva, m.transito, m.real].includes(c)); }
+// Columna con el código de almacén (ej. "Almacén" = EM05), distinta de su denominación
+const colAlmacen = () => S.hdr.find(h => /^almacen$/.test(norm(h))) || '';
+function colsPlan(){ const m = S.map; return [...new Set(colsId().concat([m.canal, colAlmacen(), m.suc, m.tipo].filter(Boolean)))].filter(c => ![m.doi, m.agen, m.vta, m.stock, m.libre, m.reserva, m.transito, m.real].includes(c)); }
 function filasPlan(){ return (S.plan || []).filter(x => !$('pSolo').checked || x.c.estado === 'Agendar').sort((a,b) => b.c.add - a.c.add); }
 function pintarTablaPlan(){
   const m = S.map, cols = colsPlan(), f = filasPlan();
@@ -571,7 +573,7 @@ $('pExp').onclick = () => {
     return o; });
   const wb = XLSX.utils.book_new();
   // Hoja "Agenda": solo lo que hay que agendar, columnas justas
-  const cA = [...new Set([m.mat, ...colsId(), m.tipo, m.suc, m.canal].filter(Boolean))];
+  const cA = [...new Set([m.mat, ...colsId(), m.tipo, colAlmacen(), m.suc, m.canal].filter(Boolean))];
   const XA = ['DOI actual', 'DOI objetivo', 'Venta diaria', 'MULT', 'A agendar'];
   const agenda = f.filter(x => x.c.add > 0).map(({r, c}) => { const o = {}; cA.forEach(h => o[h] = typeof r[h] === 'string' ? r[h].trim() : r[h]);
     [Math.round(c.doi * 100) / 100, c.obj, Math.round(c.vta * 100) / 100, c.mult, c.add].forEach((v,i) => o[XA[i]] = v); return o; });
