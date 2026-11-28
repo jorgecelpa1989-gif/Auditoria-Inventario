@@ -506,7 +506,7 @@ function calcFila(r){
   o.nuevoDoi = o.doi;
   if (obj === null){ o.estado = 'Sin objetivo'; return o; }
   if (o.doi >= obj){ o.estado = 'OK'; return o; }
-  const mult = multPara(r); o.mult = mult;
+  const mult = multPara(r, S.mmCache || multMat()); o.mult = mult;
   o.add = Math.ceil((obj - o.doi) * vta / mult - 1e-9) * mult;
   o.nuevoAgen = agen + o.add; o.nuevoDoi = o.doi + o.add / vta; o.estado = 'Agendar';
   return o;
@@ -521,9 +521,11 @@ function pintarPlan(){
   }
   const fCob = m.libre ? `(${m.libre}${m.reserva ? ' − ' + m.reserva : ''}${m.transito ? ' + ' + m.transito : ''})` : m.real ? `(${m.real} + ${m.agen || 'Agen'})` : m.doi;
   const vd = `${m.vta}${diasDe(m.vta) > 1 ? ' ÷ ' + diasDe(m.vta) : ''}`;
-  $('pVtaInfo').textContent = m.vta ? `Regla: si ${m.doi || 'DOI'} < DOI objetivo del tipo → A agendar = (${vd}) × (DOI objetivo − ${m.doi || `DOI ${fCob} ÷ venta diaria`}), redondeado hacia arriba al MULT (paso 3) en los 4 materiales fijos y a múltiplo de ${multDe()} en el resto.`
+  $('pVtaInfo').textContent = m.vta ? `Regla: si ${m.doi || 'DOI'} < DOI objetivo del tipo → A agendar = (${vd}) × (DOI objetivo − ${m.doi || `DOI ${fCob} ÷ venta diaria`}), redondeado hacia arriba al MULT (paso 3) en los materiales con MULT y a múltiplo de ${multDe()} en el resto.`
     : '⚠ Asigna la columna de Ventas en el paso 2 para calcular el DOI.';
+  S.mmCache = multMat();
   S.plan = S.filtradas.map(r => ({r, c: calcFila(r)}));
+  S.mmCache = null;
   S.plan.forEach(x => S.pm.set(x.r, x.c));
   const g = new Map(), est = {};
   S.plan.forEach(({r, c}) => { est[c.estado] = (est[c.estado] || 0) + 1; const t = tipoDe(r); const o = g.get(t) || {n:0, nd:0, sd:0, bajo:0, add:0}; o.n++; if (c.doi !== null){ o.nd++; o.sd += c.doi; } if (c.estado === 'Agendar'){ o.bajo++; o.add += c.add; } g.set(t, o); });
@@ -585,26 +587,69 @@ $('pExp').onclick = () => {
   descargar(wb, `agenda_doi_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.xlsx`);
 };
 
-// ===== Módulo MULT (paso 3): 4 materiales fijos con múltiplo de agendamiento editable =====
+// ===== Módulo MULT (paso 3): múltiplo de agendamiento por material, editable =====
+// Trae 4 materiales precargados; se agregan más cargando un Excel (columnas Material y MULT) o pegando desde Excel.
 // El resto de materiales usa el múltiplo general (paso 4).
 const MULT_FIJOS = [['TSCL4GR8PLUS0003', 100], ['TACL4GPL49900003', 10], ['TACL4GPL79900003', 10], ['TAGCLQT25LUC0000', 25]];
+const esFijo = k => MULT_FIJOS.some(x => x[0] === k);
+const multValido = v => { const n = Math.round(num(v)); return n >= 1 ? n : 0; };
 function multMat(){
-  const g = P.multMat && typeof P.multMat === 'object' ? P.multMat : {};
-  return Object.fromEntries(MULT_FIJOS.map(([k, v]) => [k, Math.round(+g[k]) >= 1 ? Math.round(+g[k]) : v]));
+  const g = P.multMat && typeof P.multMat === 'object' ? P.multMat : {}, o = {};
+  MULT_FIJOS.forEach(([k, v]) => o[k] = multValido(g[k]) || v);
+  Object.keys(g).forEach(k => { if (!esFijo(k) && multValido(g[k])) o[k] = multValido(g[k]); });
+  return o;
 }
-// Múltiplo para una fila: el MULT si es uno de los 4 materiales fijos; si no, el general
-function multPara(r){ const m = S.map, k = m.mat ? String(r[m.mat]).trim().toUpperCase() : ''; const MM = multMat(); return Object.hasOwn(MM, k) ? MM[k] : multDe(); }
+// Múltiplo para una fila: el MULT de su material si está en la lista; si no, el general
+function multPara(r, MM = multMat()){ const m = S.map, k = m.mat ? String(r[m.mat]).trim().toUpperCase() : ''; return Object.hasOwn(MM, k) ? MM[k] : multDe(); }
+function guardarMult(o){ P.multMat = o; guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); } }
+// Lee pares Material/MULT de una tabla (filas = arreglos). Busca encabezados "Material" y "MULT"; si no, usa las 2 primeras columnas.
+function leerParesMult(aoa){
+  let ci = 0, cm = 1, desde = 0;
+  for (let i = 0; i < Math.min(10, aoa.length); i++){
+    const h = aoa[i].map(norm), a = h.findIndex(x => /^material|^codigo|^sku/.test(x)), b = h.findIndex(x => /^mult/.test(x));
+    if (a > -1 && b > -1){ ci = a; cm = b; desde = i + 1; break; }
+    if (a > -1) return {}; // hay encabezado Material pero falta MULT: no adivinar columnas
+  }
+  const out = {};
+  aoa.slice(desde).forEach(r => { const k = String(r[ci] ?? '').trim().toUpperCase(), v = multValido(r[cm]); if (k && v) out[k] = v; });
+  return out;
+}
+function aplicarPares(pares, origen){
+  const n = Object.keys(pares).length;
+  if (!n){ avisar(`No encontré columnas Material y MULT en ${origen}.`, true); return; }
+  guardarMult({...multMat(), ...pares}); construirMult(); avisar(`${n} MULT cargados desde ${origen}.`);
+}
 function construirMult(){
   const box = $('msMult'), m = S.map, MM = multMat(), desc = {};
   const dCol = S.hdr.find(h => /texto|descrip/i.test(norm(h)));
   if (m.mat && dCol) S.filas.forEach(r => { const k = String(r[m.mat]).trim().toUpperCase(); if (Object.hasOwn(MM, k) && !desc[k]) desc[k] = String(r[dCol]).trim(); });
-  box.innerHTML = `<div class="hd">MULT por material <small>${MULT_FIJOS.length} fijos</small></div>
-    <table class="tm"><tr><th>Material</th><th class="num">MULT</th></tr>${MULT_FIJOS.map(([k]) => `<tr title="${esc(desc[k] || '')}"><td>${esc(k)}${desc[k] ? `<div class="mut" style="font-size:11px;white-space:normal">${esc(desc[k])}</div>` : ''}</td><td class="num"><input type="number" min="1" step="1" data-mat="${esc(k)}" value="${MM[k]}" aria-label="MULT ${esc(k)}"></td></tr>`).join('')}</table>
+  const keys = MULT_FIJOS.map(x => x[0]).concat(Object.keys(MM).filter(k => !esFijo(k)).sort());
+  box.innerHTML = `<div class="hd">MULT por material <small>${keys.length}</small></div>
+    <div class="acts"><button class="sec" data-a="excel">Cargar Excel</button><button class="sec" data-a="pegar">Pegar</button><button class="sec" data-a="reset">Restablecer</button></div>
+    <input type="file" accept=".xlsx,.xls,.xlsm,.csv" class="hidden" data-f>
+    <div class="pegar hidden"><textarea rows="4" style="width:100%;font:12px monospace" placeholder="Copia en Excel las columnas Material y MULT y pégalas aquí"></textarea>
+      <div class="acts"><button data-a="aplicar">Aplicar</button><button class="sec" data-a="cancelar">Cancelar</button></div></div>
+    <div class="lst" style="max-height:200px"><table class="tm"><tr><th>Material</th><th class="num">MULT</th></tr>${keys.map(k => `<tr title="${esc(desc[k] || '')}"><td>${esc(k)}${desc[k] ? `<div class="mut" style="font-size:11px;white-space:normal">${esc(desc[k])}</div>` : ''}</td><td class="num"><input type="number" min="1" step="1" data-mat="${esc(k)}" value="${MM[k]}" aria-label="MULT ${esc(k)}"></td></tr>`).join('')}</table></div>
     <div class="mut" style="margin-top:4px">Los demás materiales: múltiplo general (${multDe()}).</div>`;
   box.querySelectorAll('input[data-mat]').forEach(i => i.onchange = () => {
-    const v = Math.round(+i.value), def = MULT_FIJOS.find(x => x[0] === i.dataset.mat)[1];
-    P.multMat = {...multMat(), [i.dataset.mat]: v >= 1 ? v : def}; i.value = P.multMat[i.dataset.mat];
-    guardarP(); if (S.filas.length){ pintarPlan(); pintarTabla(); } });
+    const k = i.dataset.mat, v = multValido(i.value), o = multMat();
+    if (v) o[k] = v; else if (esFijo(k)) o[k] = MULT_FIJOS.find(x => x[0] === k)[1]; else delete o[k];
+    guardarMult(o); if (o[k]) i.value = o[k]; else construirMult(); });
+  const pg = box.querySelector('.pegar'), fi = box.querySelector('[data-f]');
+  fi.onchange = () => { const f = fi.files[0]; if (!f) return; const rd = new FileReader();
+    rd.onload = e => { try { const wb = XLSX.read(new Uint8Array(e.target.result), {type:'array', raw:true});
+      let pares = {}; for (const n of wb.SheetNames){ pares = leerParesMult(XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, defval:'', raw:true})); if (Object.keys(pares).length) break; }
+      aplicarPares(pares, f.name); } catch(err){ avisar('No se pudo leer ' + f.name + ': ' + err.message, true); } };
+    rd.onloadend = () => { fi.value = ''; };
+    rd.readAsArrayBuffer(f); };
+  box.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+    const a = b.dataset.a;
+    if (a === 'excel') fi.click();
+    if (a === 'pegar' || a === 'cancelar') pg.classList.toggle('hidden', a === 'cancelar');
+    if (a === 'aplicar') aplicarPares(leerParesMult(pg.querySelector('textarea').value.split(/\r?\n/).map(l => l.split(/\t|;/))), 'lo pegado');
+    if (a === 'reset'){ if (b.dataset.ok){ guardarMult({}); construirMult(); avisar('MULT restablecidos a los 4 iniciales.'); }
+      else { b.dataset.ok = 1; b.textContent = '¿Seguro? Clic otra vez'; setTimeout(() => { delete b.dataset.ok; b.textContent = 'Restablecer'; }, 3000); } }
+  });
 }
 construirMult();
 </script>
