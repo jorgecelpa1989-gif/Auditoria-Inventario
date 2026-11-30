@@ -14,7 +14,7 @@ async function abrirPuesto(p,pu,t,nombre){await p.goto(link(pu,t));await p.waitF
  // ---- Distribución carga ----
  const [cD,pD]=await ctx(b);await abrirPuesto(pD,'distribucion','tok-distribucion-123456','PEDRO');
  const menuD=await pD.$$eval('#puMenu .puBtn b',x=>x.map(e=>e.textContent));
- check(menuD.length===1&&/Cargar devolución · Distribución/.test(menuD[0]),'Distribución: su menú tiene solo "Cargar devolución · Distribución" → '+menuD.join(' | '));
+ check(menuD.length===2&&/Cargar devolución · Distribución/.test(menuD[0])&&/SKU activos/.test(menuD[1]),'Distribución: su menú tiene "Cargar devolución · Distribución" + "SKU activos" (para todos) → '+menuD.join(' | '));
  await pD.tap('#puMenu [data-pk="dev"]');await pD.waitForTimeout(800);
  check(await pD.isVisible('#dvNew'),'Distribución: abre la lista con "＋ Nueva devolución"');
  await pD.tap('#dvNew');await pD.waitForTimeout(300);
