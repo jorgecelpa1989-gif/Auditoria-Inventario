@@ -351,6 +351,15 @@ body.op .menuBtn,body.mov .menuBtn,body.puesto .menuBtn,body.locked .menuBtn{dis
     </div>
   </div>
 
+  <div class="card" id="skuCard">
+    <div class="eyebrow">SKU activos</div>
+    <h2>Carga de SKU activos (para los celulares)</h2>
+    <p class="small muted" style="margin:0 0 8px">Excel o CSV con las columnas <b>Código · Producto · FAMILIA</b>. Se carga una vez; si cargas otro archivo, <b>reemplaza la lista completa</b>. Todos los usuarios lo ven en el celular, en el menú «SKU activos».</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><label class="btn" style="cursor:pointer">📄 Elegir archivo<input type="file" id="skuFile" accept=".xlsx,.xls,.xlsm,.csv,.txt,.ods" hidden></label><button class="btn primary" id="skuOk" type="button" disabled>Guardar SKU activos</button></div>
+    <div class="small" id="skuInfo" style="margin-top:6px"></div>
+    <div class="small muted" id="skuEstado" style="margin-top:4px"></div>
+  </div>
+
   <div class="card" id="factCard" hidden>
     <div class="eyebrow">Paso 2 · Unidades de conteo</div>
     <h2>Equivalencias para productos en kilos o metros</h2>
@@ -781,6 +790,16 @@ body.op .menuBtn,body.mov .menuBtn,body.puesto .menuBtn,body.locked .menuBtn{dis
   </div>
 </section>
 
+<section class="view" id="v-skucel" hidden>
+  <div class="puestoBar"><button class="btn sm" data-menu>← Menú</button><b>SKU activos</b></div>
+  <div class="card contarCard">
+    <div class="eyebrow">Buscar</div>
+    <input id="skQ" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="Código o nombre del producto" style="width:100%;font-size:18px">
+    <select id="skFam" style="width:100%;margin-top:8px" aria-label="Familia"></select>
+    <div class="small muted" id="skAt" style="margin-top:6px"></div>
+  </div>
+  <div id="skRes"></div>
+</section>
 <section class="view" id="v-ubiccel" hidden>
   <div class="puestoBar"><button class="btn sm" data-menu>← Menú</button><b>Almacenamiento</b></div>
   <div class="card contarCard">
@@ -5262,6 +5281,55 @@ end $$;
 revoke all on function public.cb_conteo_foto(text, uuid, jsonb, boolean), public.cb_conteo_fotos(text, uuid[]) from public;
 grant execute on function public.cb_conteo_foto(text, uuid, jsonb, boolean), public.cb_conteo_fotos(text, uuid[]) to anon, authenticated;
 
+-- =====================================================================
+--  SKU activos: lista de códigos vigentes (código, descripción, familia) que el panel carga una vez
+--  (cada carga reemplaza la lista) y que todos los celulares consultan en el menú «SKU activos».
+--  Solo agrega: tabla nueva y 3 funciones.
+-- =====================================================================
+create table if not exists public.cb_sku (
+  id          int primary key default 1 check (id = 1),
+  items       jsonb not null default '[]'::jsonb,   -- [[código, descripción, familia], ...]
+  actualizado timestamptz not null default now(),
+  origen      text,
+  por         text
+);
+alter table public.cb_sku enable row level security;
+revoke all on public.cb_sku from public, anon, authenticated;
+
+create or replace function public.cb_sku_subir(p_clave text, p_items jsonb, p_origen text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare r text := cb_puede(p_clave, 'inv_operar');
+begin
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 or jsonb_array_length(p_items) > 30000 then raise exception 'datos_invalidos'; end if;
+  if exists (select 1 from jsonb_array_elements(p_items) e where jsonb_typeof(e) <> 'array' or coalesce(trim(e->>0), '') = '' or length(e->>0) > 40) then raise exception 'datos_invalidos'; end if;
+  insert into cb_sku(id, items, actualizado, origen, por) values (1, p_items, now(), left(p_origen, 200), left(coalesce(cb_sup_nombre(p_clave), 'Administrador'), 80))
+  on conflict (id) do update set items = excluded.items, actualizado = excluded.actualizado, origen = excluded.origen, por = excluded.por;
+  return jsonb_build_object('n', jsonb_array_length(p_items), 'actualizado', now());
+end $$;
+
+create or replace function public.cb_sku_estado(p_clave text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare r text := cb_puede(p_clave, 'inv_ver');
+begin
+  return (select jsonb_build_object('n', jsonb_array_length(items), 'actualizado', actualizado, 'origen', origen, 'por', por,
+            'familias', (select count(distinct coalesce(e->>2, '')) from jsonb_array_elements(items) e)) from cb_sku where id = 1);
+end $$;
+
+-- Celular (cualquier usuario activo): devuelve la lista solo si cambió desde la que ya tiene.
+create or replace function public.cb_puesto_sku(p_puesto text, p_ses text, p_at timestamptz default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare s cb_sku;
+begin
+  perform cb_puesto_ok(p_puesto, p_ses);
+  select * into s from cb_sku where id = 1;
+  if not found then return jsonb_build_object('at', null); end if;
+  if p_at is not null and s.actualizado <= p_at then return jsonb_build_object('at', s.actualizado); end if;
+  return jsonb_build_object('at', s.actualizado, 'items', s.items);
+end $$;
+
+revoke all on function public.cb_sku_subir(text, jsonb, text), public.cb_sku_estado(text), public.cb_puesto_sku(text, text, timestamptz) from public;
+grant execute on function public.cb_sku_subir(text, jsonb, text), public.cb_sku_estado(text), public.cb_puesto_sku(text, text, timestamptz) to anon, authenticated;
+
 </script>
   </div>
 
@@ -5572,6 +5640,7 @@ function updStatus(){
 function show(v){
   if(typeof pvViews==="function"){const V=pvViews();if(V&&!V.includes(v))v=V[0]||"mp"}   // producción / supervisor de área: solo sus módulos
   if(v==="pt"&&typeof ptEnter==="function")setTimeout(ptEnter,0);
+  if(v==="erp"&&typeof skuEstado==="function")setTimeout(skuEstado,0);
   if(v==="ptprod"&&typeof ppEnter==="function")setTimeout(ppEnter,0);
   if(v!=="ptcel"&&typeof ptStopCam==="function")ptStopCam();
   $$("nav.tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===v));
@@ -6426,7 +6495,7 @@ const sbLinkParams=()=>{const ref=sbRef(SB.url);return (ref?"&p="+ref:"&u="+enco
 const sbRef=u=>{const m=String(u||"").match(/^https:\/\/([a-z0-9]{10,40})\.supabase\.co\/?$/i);return m?m[1]:""};
 const sbUrl=u=>{u=norm(u).replace(/\/+$/,"").replace(/\/rest\/v1.*$/,"");if(/^[a-z0-9]{10,40}$/i.test(u))u="https://"+u+".supabase.co";return u};
 /* Permiso que exige cada función de panel (igual que en el servidor). "__admin" = solo el administrador. */
-const SUP_FN={cb_listar:"inv_ver",cb_conteo_foto:"inv_operar",cb_conteo_fotos:"inv_ver",cb_lecturas_de:"inv_ver",cb_conteo_codigos:"inv_ver",cb_catalogo_stock:"inv_ver",cb_crear:"inv_operar",cb_conteo_editar:"inv_operar",cb_conteo_asignar:"inv_operar",cb_finalizar:"inv_operar",cb_bloquear:"inv_operar",cb_liberar:"inv_operar",cb_catalogo_subir:"inv_operar",
+const SUP_FN={cb_listar:"inv_ver",cb_sku_subir:"inv_operar",cb_sku_estado:"inv_ver",cb_conteo_foto:"inv_operar",cb_conteo_fotos:"inv_ver",cb_lecturas_de:"inv_ver",cb_conteo_codigos:"inv_ver",cb_catalogo_stock:"inv_ver",cb_crear:"inv_operar",cb_conteo_editar:"inv_operar",cb_conteo_asignar:"inv_operar",cb_finalizar:"inv_operar",cb_bloquear:"inv_operar",cb_liberar:"inv_operar",cb_catalogo_subir:"inv_operar",
   cb_mov_listar:"mp_ver",cb_mov_lecturas:"mp_ver",cb_mov_crear:"mp_solicitar",cb_mov_agregar_panel:"mp_operar",cb_mov_corregir:"mp_operar",cb_mov_activar:"mp_operar",cb_mov_extender:"mp_operar",cb_mov_asignar:"mp_operar",cb_mov_bloquear:"mp_operar",cb_mov_liberar:"mp_operar",cb_mov_eliminar:"mp_eliminar",cb_mov_restaurar:"mp_eliminar",cb_mov_anulados:"mp_ver",
   cb_pt_listar:"pt_ver",cb_pt_prod_registrar:"pt_producir",cb_pt_prod_dia:"pt_producir",cb_pt_prod_impreso:"pt_producir",cb_pt_prod_corregir:"pt_producir",cb_pt_editar_panel:"pt_corregir",cb_pt_agregar_panel:"pt_corregir",cb_dev_listar:"dev_ver",cb_dev_crear_panel:"dev_crear",cb_dev_cerrar:"dev_cerrar",cb_dev_reabrir:"dev_cerrar",cb_dev_recibir_panel:"dev_cerrar",cb_dev_eliminar:"dev_eliminar",cb_dev_restaurar:"dev_eliminar",cb_dev_anulados:"dev_ver",
   cb_u_listar:"usr_admin|inv_operar|mp_operar",cb_puesto_estado:"usr_admin|inv_operar|mp_operar",cb_u_guardar:"usr_admin",cb_u_liberar:"usr_admin",cb_u_eliminar:"usr_admin",cb_puesto_link:"usr_admin",
@@ -6808,7 +6877,7 @@ const mpLim=()=>prodMode()||(supOn()&&!pvCan("mp_operar"));       // solo solici
 const catRemoto=()=>prodMode()||(supOn()&&!pvCan("inv_operar"));  // usa la lista de productos de la nube, no un ERP cargado aquí
 /* Lo que se oculta cuando falta cada permiso (el servidor lo rechaza igual). */
 const SUP_SIEMPRE="#sbCard,#appUrlCard,#supAdm,#mpAcc";
-const SUP_HIDE={inv_operar:"#v-erp>.card:first-child,#erpMapCard,#factCard,#maestroCard,#edCard,#reCard,#btnReset,#btnResetAll,[data-fz],[data-lb],[data-lbl],[data-lbb],[data-lbf],select[data-lba]",
+const SUP_HIDE={inv_operar:"#skuCard,#v-erp>.card:first-child,#erpMapCard,#factCard,#maestroCard,#edCard,#reCard,#btnReset,#btnResetAll,[data-fz],[data-lb],[data-lbl],[data-lbb],[data-lbf],select[data-lba]",
   mp_solicitar:"#solCard",mp_operar:"#v-mp .supOnly,#btnAct,#actAsig,#btnFinMov,#btnExt,#mpAddTog,#mpModTog,#mpAddPanel,[data-sa],[data-lbml],[data-lbmb]",mp_eliminar:"[data-mx]",
   pt_corregir:"[data-pted],[data-ptsn],#ptAddTog,#ptAddPanel",dev_crear:"#dpCard",dev_cerrar:"#dvCerrar,#dvReabrir,#dvRecPanel",dev_eliminar:"#dvDel",prov_operar:"#pvNewTog,#pvForm,#pvAddTog,#pvAdd,#pvEdTog,#pvCerrar,#pvModTog,[data-pvq],[data-pvg],#pvObsOk",prov_eliminar:"#pvDel",ubi_operar:"#ubCargaTog,#ubCarga,#ubMovTog,#ubMovBox,[data-uban],#ubInvTog,#ubInv",usr_admin:"#uEdCard,#puAdm,[data-lbu],[data-lbk]"};
 function supApply(){
@@ -7669,7 +7738,7 @@ checkPuestoLink();
 function puestoApply(){
   const b=document.body;b.classList.add("puesto");b.classList.remove("prodv","locked");$("#lockBox").innerHTML="";
   b.classList.toggle("op",puVista==="conteo");b.classList.toggle("mov",puVista==="mp");
-  const v={conteo:"contar",mp:"opmov",pt:"ptcel",dev:"devcel",prov:"provcel",ubic:"ubiccel",cal:"calcel"}[puVista]||"puesto";
+  const v={conteo:"contar",mp:"opmov",pt:"ptcel",dev:"devcel",prov:"provcel",ubic:"ubiccel",cal:"calcel",sku:"skucel"}[puVista]||"puesto";
   if($("#v-"+v).hidden){show(v);window.scrollTo(0,0)}   // cada pantalla del celular parte arriba (no queda corrida por el menú)
 }
 function puestoMenu(){puVista="menu";if(typeof stopCam==="function")stopCam();if(typeof omStopCam==="function")omStopCam();ptStopCam();if(typeof dvStopCam==="function")dvStopCam();if(typeof pcStopCam==="function")pcStopCam();puestoApply();renderPuesto();puRefresh()}
@@ -7714,6 +7783,7 @@ function renderPuesto(){
   if(can("prov_recibir"))items.push({k:"prov",ic:"🚚",t:"Recepción de proveedores",s:"Recibe lo que llega de proveedores, con o sin packing list"});
   if(can("prov_calidad"))items.push({k:"cal",ic:"🔍",t:"Control de calidad",s:"Inspección por código de las recepciones de proveedores"});
   if(can("pt_retirar"))items.push({k:"pt",ic:"🛒",t:"Retiro de PT para despacho",s:"Siempre disponible: registra cada pallet que retiras directo de máquina para despacho"});
+  items.push({k:"sku",ic:"🏷️",t:"SKU activos",s:"Busca un código y ve su descripción y familia"});   // para todos los usuarios
   if(can("conteo"))items.push({k:"conteo",ic:"📋",t:"Conteo de inventario",s:nC?`${nC} conteo${nC>1?"s":""} asignado${nC>1?"s":""}`:"Sin conteos asignados",dot:pC});
   if(can("dev_cargar"))items.push({k:"dev",ic:"↩️",t:"Cargar devolución"+(PST.area?" · "+PST.area:""),s:"Devolución a bodega: N° de guía o de factura, fecha y productos"});
   if(can("dev_recibir"))items.push({k:"devrec",ic:"↩️",t:"Recepcionar devoluciones",s:devN?`${devN} ${devN>1?"devoluciones":"devolución"} por recibir`:"Sin devoluciones por recibir",dot:devN});
@@ -7728,6 +7798,7 @@ function puAbrir(k){
   if(k==="prov")return pcAbrir();
   if(k==="cal")return qcAbrir();
   if(k==="ubic")return ucAbrir();
+  if(k==="sku")return skAbrir();
   if(k==="dev"||k==="devrec")return dvAbrir(k==="devrec"?"rec":"carga");
   const lista=k==="mp"?puTareas.mp:puTareas.conteos;
   const directa=k==="mp"&&can("mp_entregar");          // bodega puede abrir una entrega sin esperar al supervisor
@@ -9167,6 +9238,48 @@ async function ppLoad(){const dia=$("#ppDia").value,tb=$("#ppTbl");if(!dia||!nub
     const v=prompt(`Pallet ${d.pallet} · ${d.desc||d.code}\nNueva cantidad (en ${u}). Escribe 0 para anular el pallet:`,fmt2(d.qty));if(v==null)return;const q=num(v);
     if(q==null||q<0)return toast("Escribe una cantidad (0 o más)");if(q===0&&!confirm(`¿Anular el pallet ${d.pallet}?\nQueda en 0 (no cuenta) y se puede volver a corregir. Retira la etiqueta del pallet.`))return;
     try{await rpc(SB,"cb_pt_prod_corregir",{p_clave:SB.admin,p_lid:d.lid,p_qty:q});toast(q===0?`Pallet ${d.pallet} anulado`:"Cantidad corregida · reimprime la etiqueta");ppLoad()}catch(e){toast(ppMsg(e))}})}
+/* =====================================================================
+   SKU activos: el panel 1 carga la lista (Código · Producto · FAMILIA); todos los celulares la consultan.
+   ===================================================================== */
+var skuDraft=null, skuCel=store.get("inv_sku",null);
+async function skuEstado(){const el=$("#skuEstado");if(!el)return;if(!nubeOn()){el.textContent="Para guardarlo en la nube, conecta Supabase en 2 · Permisos.";return}
+  try{const r=await rpc(SB,"cb_sku_estado",{p_clave:SB.admin});el.innerHTML=r&&r.n?`En la nube: <b>${fmt(r.n)} SKU</b> · ${fmt(r.familias)} familias · ${esc(r.origen||"")} · cargado el ${fmtDT(r.actualizado)}${r.por?" por "+esc(r.por):""}`:"Todavía no hay SKU activos cargados."}
+  catch(e){el.textContent=/function|PGRST202|404/.test(e.message)?"Falta la actualización de SKU activos en Supabase.":""}}
+$("#skuFile").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;skuDraft=null;$("#skuOk").disabled=true;const el=$("#skuInfo");
+  try{const wb=XLSX.read(new Uint8Array(await f.arrayBuffer()),{type:"array"}),ws=wb.Sheets[wb.SheetNames[0]],rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",raw:false});
+    const N=v=>deacc(String(v||"")).trim().toLowerCase();let h=-1,ic=-1,id=-1,iff=-1;
+    for(let i=0;i<Math.min(rows.length,30)&&h<0;i++){const r=rows[i].map(N);const c=r.findIndex(x=>/^(codigo|cod\.?|sku)$/.test(x)),d=r.findIndex(x=>/^(producto|descripcion|desc\.?|nombre)/.test(x));if(c>=0&&d>=0){h=i;ic=c;id=d;iff=r.findIndex(x=>/^familia/.test(x))}}
+    if(h<0)throw new Error("No encontré los encabezados Código y Producto");
+    const m=new Map();for(const r of rows.slice(h+1)){const c=codeStr(String(r[ic]||"").trim());if(!c||N(r[ic])==="codigo")continue;m.set(key(c),[c,String(r[id]||"").trim(),iff>=0?String(r[iff]||"").trim():""])}
+    const items=[...m.values()];if(!items.length)throw new Error("El archivo no trae códigos");
+    const fam=new Map();for(const i of items)fam.set(i[2]||"(sin familia)",(fam.get(i[2]||"(sin familia)")||0)+1);
+    skuDraft={file:f.name,items};$("#skuOk").disabled=!nubeOn();
+    el.innerHTML=`<b>${esc(f.name)}</b>: ${fmt(items.length)} SKU · ${fmt(fam.size)} familias${iff<0?' · <span style="color:var(--warn)">sin columna FAMILIA</span>':""}<br><span class="muted">${[...fam].sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,n])=>esc(k)+" "+fmt(n)).join(" · ")}${fam.size>6?" …":""}</span>${nubeOn()?"":'<br><span style="color:var(--warn)">Conecta Supabase para guardarlo.</span>'}`}
+  catch(er){el.innerHTML=`<span style="color:var(--bad)">${esc(er.message)}</span>`}};
+$("#skuOk").onclick=async()=>{if(!skuDraft)return;const b=$("#skuOk");b.disabled=true;
+  try{const r=await rpc(SB,"cb_sku_subir",{p_clave:SB.admin,p_items:skuDraft.items,p_origen:skuDraft.file});toast(`✓ ${fmt(r.n)} SKU activos guardados: los celulares los ven al abrir «SKU activos»`);skuDraft=null;$("#skuInfo").innerHTML="";skuEstado()}
+  catch(e){toast(/function|PGRST202|404/.test(e.message)?"Falta la actualización de SKU activos en Supabase.":movMsg(e));b.disabled=false}};
+/* Celular */
+async function skAbrir(){puVista="sku";puestoApply();skFam();skRender();
+  try{const r=await prpc("cb_puesto_sku",{p_at:skuCel&&skuCel.at||null});if(r&&Array.isArray(r.items)){skuCel={at:r.at,items:r.items};store.set("inv_sku",skuCel)}else if(r&&!r.at&&skuCel){skuCel=null;store.set("inv_sku",null)}}
+  catch(e){if(/puesto_invalido|usuario_inactivo/.test(e.message))return lockScreen(puMsg(e),"Celular desconectado","🔒",true);if(!e.net)toast(/function|PGRST202|404/.test(e.message)?"Falta la actualización de SKU activos en Supabase.":puMsg(e))}
+  skFam();skRender();setTimeout(()=>$("#skQ").focus(),100)}
+function skFam(){const L=(skuCel&&skuCel.items)||[],m=new Map();for(const i of L)m.set(i[2]||"",(m.get(i[2]||"")||0)+1);const sel=$("#skFam"),v=sel.value;
+  sel.innerHTML=`<option value="*">Todas las familias (${fmt(L.length)})</option>`+[...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),"es")).map(([k,n])=>`<option value="${esc(k)}">${esc(k||"(sin familia)")} (${fmt(n)})</option>`).join("");
+  sel.value=[...sel.options].some(o=>o.value===v)?v:"*"}
+function skRender(){const L=(skuCel&&skuCel.items)||[],box=$("#skRes");
+  $("#skAt").textContent=skuCel&&skuCel.at?`${fmt(L.length)} SKU activos · lista del ${fmtDT(skuCel.at)}`:"";
+  if(!L.length){box.innerHTML='<div class="card contarCard"><p class="muted" style="margin:0">Todavía no hay SKU activos cargados. Pídele al supervisor que los cargue en el Panel.</p></div>';return}
+  const raw=$("#skQ").value.trim(),q=deacc(raw).toLowerCase(),k=key(codeStr(raw)),f=$("#skFam").value;
+  const enF=f==="*"?L:L.filter(i=>(i[2]||"")===f),ex=raw?L.find(i=>key(i[0])===k):null;
+  const R=q?enF.filter(i=>key(i[0]).includes(k)||deacc(i[1]).toLowerCase().includes(q)):enF,lim=R.slice(0,150);
+  box.innerHTML=(ex?`<div class="card contarCard" style="border:2px solid var(--ok)"><div class="small muted">SKU activo</div><div style="font:800 28px var(--mono)">${esc(ex[0])}</div><div style="font-size:18px;font-weight:700;margin-top:4px">${esc(ex[1])}</div><div class="small" style="margin-top:4px">Familia: <b>${esc(ex[2]||"—")}</b></div></div>`
+      :raw&&/^\d{3,}$/.test(raw)&&!R.length?`<div class="card contarCard" style="border:2px solid var(--bad)"><b style="color:var(--bad)">El código ${esc(raw)} no está en los SKU activos</b></div>`:"")+
+    `<div class="card contarCard"><div class="small muted">${fmt(R.length)} SKU${R.length>lim.length?` · se muestran los primeros ${fmt(lim.length)}: escribe más para filtrar`:""}</div>`+
+    (lim.length?`<div class="tbl"><table><tbody>${lim.map(i=>`<tr data-skc="${esc(i[0])}"><td class="code" style="white-space:nowrap"><b>${esc(i[0])}</b></td><td>${esc(i[1])}<div class="small muted">${esc(i[2]||"")}</div></td></tr>`).join("")}</tbody></table></div>`:'<p class="muted" style="margin:6px 0 0">Ningún SKU con ese filtro.</p>')+`</div>`;
+  $$("#skRes [data-skc]").forEach(t=>t.onclick=()=>{$("#skQ").value=t.dataset.skc;skRender();window.scrollTo(0,0)})}
+$("#skQ").addEventListener("input",()=>skRender());$("#skFam").onchange=()=>skRender();
+$("#skQ").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.target.select()}});
 /* ---------- Informe Word de Control de calidad (formato estándar, con fotos). Se arma en el navegador (.docx = zip de XML). ---------- */
 const xe=t=>String(t??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 function docxRun(t,o){o=o||{};return `<w:r><w:rPr>${o.b?"<w:b/>":""}${o.c?`<w:color w:val="${o.c}"/>`:""}${o.sz?`<w:sz w:val="${o.sz}"/>`:""}</w:rPr>${String(t??"").split(/\r?\n/).map(l=>`<w:t xml:space="preserve">${xe(l)}</w:t>`).join("<w:br/>")}</w:r>`}
