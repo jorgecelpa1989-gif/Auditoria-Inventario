@@ -7783,12 +7783,11 @@ function renderPuesto(){
   if(can("prov_recibir"))items.push({k:"prov",ic:"🚚",t:"Recepción de proveedores",s:"Recibe lo que llega de proveedores, con o sin packing list"});
   if(can("prov_calidad"))items.push({k:"cal",ic:"🔍",t:"Control de calidad",s:"Inspección por código de las recepciones de proveedores"});
   if(can("pt_retirar"))items.push({k:"pt",ic:"🛒",t:"Retiro de PT para despacho",s:"Siempre disponible: registra cada pallet que retiras directo de máquina para despacho"});
-  items.push({k:"sku",ic:"🏷️",t:"SKU activos",s:"Busca un código y ve su descripción y familia"});   // para todos los usuarios
   if(can("conteo"))items.push({k:"conteo",ic:"📋",t:"Conteo de inventario",s:nC?`${nC} conteo${nC>1?"s":""} asignado${nC>1?"s":""}`:"Sin conteos asignados",dot:pC});
   if(can("dev_cargar"))items.push({k:"dev",ic:"↩️",t:"Cargar devolución"+(PST.area?" · "+PST.area:""),s:"Devolución a bodega: N° de guía o de factura, fecha y productos"});
   if(can("dev_recibir"))items.push({k:"devrec",ic:"↩️",t:"Recepcionar devoluciones",s:devN?`${devN} ${devN>1?"devoluciones":"devolución"} por recibir`:"Sin devoluciones por recibir",dot:devN});
-  if(!items.length){$("#puMenu").innerHTML='<div class="card contarCard"><p class="muted" style="margin:0">Tu usuario todavía no tiene permisos. Pídele al supervisor que te los asigne: aparecerán aquí solos.</p></div>';$("#puList").innerHTML="";return}
-  $("#puMenu").innerHTML=items.map(x=>`<button class="puBtn" data-pk="${x.k}"><span class="ic">${x.ic}</span><span><b>${x.t}</b><span class="s">${x.s}</span></span>${x.dot?`<span class="dotR">${x.dot}</span>`:""}</button>`).join("");
+  const sinPerm=!items.length;items.push({k:"sku",ic:"🏷️",t:"SKU activos",s:"Busca un código y ve su descripción y familia"});   // para todos los usuarios
+  $("#puMenu").innerHTML=(sinPerm?'<div class="card contarCard"><p class="muted" style="margin:0">Tu usuario todavía no tiene permisos. Pídele al supervisor que te los asigne: aparecerán aquí solos.</p></div>':"")+items.map(x=>`<button class="puBtn" data-pk="${x.k}"><span class="ic">${x.ic}</span><span><b>${x.t}</b><span class="s">${x.s}</span></span>${x.dot?`<span class="dotR">${x.dot}</span>`:""}</button>`).join("");
   $$("#puMenu [data-pk]").forEach(b=>b.onclick=()=>puAbrir(b.dataset.pk));
   $("#puList").innerHTML="";
 }
@@ -9241,7 +9240,7 @@ async function ppLoad(){const dia=$("#ppDia").value,tb=$("#ppTbl");if(!dia||!nub
 /* =====================================================================
    SKU activos: el panel 1 carga la lista (Código · Producto · FAMILIA); todos los celulares la consultan.
    ===================================================================== */
-var skuDraft=null, skuCel=store.get("inv_sku",null);
+var skuDraft=null, skuCel=store.get("inv_sku",null), skN=null;   // skN: nombres ya preparados para buscar
 async function skuEstado(){const el=$("#skuEstado");if(!el)return;if(!nubeOn()){el.textContent="Para guardarlo en la nube, conecta Supabase en 2 · Permisos.";return}
   try{const r=await rpc(SB,"cb_sku_estado",{p_clave:SB.admin});el.innerHTML=r&&r.n?`En la nube: <b>${fmt(r.n)} SKU</b> · ${fmt(r.familias)} familias · ${esc(r.origen||"")} · cargado el ${fmtDT(r.actualizado)}${r.por?" por "+esc(r.por):""}`:"Todavía no hay SKU activos cargados."}
   catch(e){el.textContent=/function|PGRST202|404/.test(e.message)?"Falta la actualización de SKU activos en Supabase.":""}}
@@ -9251,7 +9250,7 @@ $("#skuFile").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(
     for(let i=0;i<Math.min(rows.length,30)&&h<0;i++){const r=rows[i].map(N);const c=r.findIndex(x=>/^(codigo|cod\.?|sku)$/.test(x)),d=r.findIndex(x=>/^(producto|descripcion|desc\.?|nombre)/.test(x));if(c>=0&&d>=0){h=i;ic=c;id=d;iff=r.findIndex(x=>/^familia/.test(x))}}
     if(h<0)throw new Error("No encontré los encabezados Código y Producto");
     const m=new Map();for(const r of rows.slice(h+1)){const c=codeStr(String(r[ic]||"").trim());if(!c||N(r[ic])==="codigo")continue;m.set(key(c),[c,String(r[id]||"").trim(),iff>=0?String(r[iff]||"").trim():""])}
-    const items=[...m.values()];if(!items.length)throw new Error("El archivo no trae códigos");
+    const items=[...m.values()];if(!items.length)throw new Error("El archivo no trae códigos");if(items.length>30000)throw new Error(`El archivo trae ${fmt(items.length)} SKU: el máximo es 30.000`);
     const fam=new Map();for(const i of items)fam.set(i[2]||"(sin familia)",(fam.get(i[2]||"(sin familia)")||0)+1);
     skuDraft={file:f.name,items};$("#skuOk").disabled=!nubeOn();
     el.innerHTML=`<b>${esc(f.name)}</b>: ${fmt(items.length)} SKU · ${fmt(fam.size)} familias${iff<0?' · <span style="color:var(--warn)">sin columna FAMILIA</span>':""}<br><span class="muted">${[...fam].sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,n])=>esc(k)+" "+fmt(n)).join(" · ")}${fam.size>6?" …":""}</span>${nubeOn()?"":'<br><span style="color:var(--warn)">Conecta Supabase para guardarlo.</span>'}`}
@@ -9261,7 +9260,7 @@ $("#skuOk").onclick=async()=>{if(!skuDraft)return;const b=$("#skuOk");b.disabled
   catch(e){toast(/function|PGRST202|404/.test(e.message)?"Falta la actualización de SKU activos en Supabase.":movMsg(e));b.disabled=false}};
 /* Celular */
 async function skAbrir(){puVista="sku";puestoApply();skFam();skRender();
-  try{const r=await prpc("cb_puesto_sku",{p_at:skuCel&&skuCel.at||null});if(r&&Array.isArray(r.items)){skuCel={at:r.at,items:r.items};store.set("inv_sku",skuCel)}else if(r&&!r.at&&skuCel){skuCel=null;store.set("inv_sku",null)}}
+  try{const r=await prpc("cb_puesto_sku",{p_at:skuCel&&skuCel.at||null});if(r&&Array.isArray(r.items)){skuCel={at:r.at,items:r.items};skN=null;store.set("inv_sku",r.items.length<=5000?skuCel:null)/* listas grandes: solo en memoria */}else if(r&&!r.at&&skuCel){skuCel=null;store.set("inv_sku",null)}}
   catch(e){if(/puesto_invalido|usuario_inactivo/.test(e.message))return lockScreen(puMsg(e),"Celular desconectado","🔒",true);if(!e.net)toast(/function|PGRST202|404/.test(e.message)?"Falta la actualización de SKU activos en Supabase.":puMsg(e))}
   skFam();skRender();setTimeout(()=>$("#skQ").focus(),100)}
 function skFam(){const L=(skuCel&&skuCel.items)||[],m=new Map();for(const i of L)m.set(i[2]||"",(m.get(i[2]||"")||0)+1);const sel=$("#skFam"),v=sel.value;
@@ -9271,8 +9270,9 @@ function skRender(){const L=(skuCel&&skuCel.items)||[],box=$("#skRes");
   $("#skAt").textContent=skuCel&&skuCel.at?`${fmt(L.length)} SKU activos · lista del ${fmtDT(skuCel.at)}`:"";
   if(!L.length){box.innerHTML='<div class="card contarCard"><p class="muted" style="margin:0">Todavía no hay SKU activos cargados. Pídele al supervisor que los cargue en el Panel.</p></div>';return}
   const raw=$("#skQ").value.trim(),q=deacc(raw).toLowerCase(),k=key(codeStr(raw)),f=$("#skFam").value;
+  if(!skN||skN.length!==L.length)skN=L.map(i=>[key(i[0]),deacc(i[1]).toLowerCase()]);const ix=new Map(L.map((i,n)=>[i,n]));
   const enF=f==="*"?L:L.filter(i=>(i[2]||"")===f),ex=raw?L.find(i=>key(i[0])===k):null;
-  const R=q?enF.filter(i=>key(i[0]).includes(k)||deacc(i[1]).toLowerCase().includes(q)):enF,lim=R.slice(0,150);
+  const R=q?enF.filter(i=>{const z=skN[ix.get(i)];return z[0].includes(k)||z[1].includes(q)}):enF,lim=R.slice(0,150);
   box.innerHTML=(ex?`<div class="card contarCard" style="border:2px solid var(--ok)"><div class="small muted">SKU activo</div><div style="font:800 28px var(--mono)">${esc(ex[0])}</div><div style="font-size:18px;font-weight:700;margin-top:4px">${esc(ex[1])}</div><div class="small" style="margin-top:4px">Familia: <b>${esc(ex[2]||"—")}</b></div></div>`
       :raw&&/^\d{3,}$/.test(raw)&&!R.length?`<div class="card contarCard" style="border:2px solid var(--bad)"><b style="color:var(--bad)">El código ${esc(raw)} no está en los SKU activos</b></div>`:"")+
     `<div class="card contarCard"><div class="small muted">${fmt(R.length)} SKU${R.length>lim.length?` · se muestran los primeros ${fmt(lim.length)}: escribe más para filtrar`:""}</div>`+
