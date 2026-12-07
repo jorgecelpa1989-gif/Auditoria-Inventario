@@ -9415,7 +9415,8 @@ function pvFilas(rows){
     let abc=abcOk(cel(r,"abc"));
     if(!abc&&C.abc>=0){const no=new Set(["code","desc","ref","cont"].map(k=>C[k]).filter(i=>i>=0));
       for(let i=r.length-1;i>=0&&!abc;i--)if(!no.has(i))abc=abcOk(r[i])}
-    out.push({code,qty:q,desc:cel(r,"desc"),fpl:num(cel(r,"fpl")),bxp:num(cel(r,"bxp")),abc})}
+    let bxp=num(cel(r,"bxp"));const pal=num(cel(r,"pal"));if(!(bxp>0)&&pal>0)bxp=q/pal;   // columna «Pallet» (pallets del SKU): bultos por pallet = cantidad ÷ pallets
+    out.push({code,qty:q,desc:cel(r,"desc"),fpl:num(cel(r,"fpl")),bxp,abc})}
   return {out,malas,hdr:h>=0,ref,cont};
 }
 function pvAgregarFilas(res,origen){
