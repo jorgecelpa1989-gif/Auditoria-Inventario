@@ -9381,7 +9381,8 @@ function pvLinea(code,qty,enBase,desc,x){
   if(cv){l.ce=it.ce;l.f=+it.f;if(enBase)l.qty=+(qty/l.f).toFixed(6)}
   else if(+x.fpl>0&&+x.fpl!==1){l.ce="BULTO";l.f=+x.fpl}                 // sin conversión en el maestro: la del proveedor
   if(+x.fpl>0){l.fpl=+x.fpl;if(cv&&Math.abs(+x.fpl-+it.f)>1e-9)l.fdif=true}
-  if(+x.bxp>0)l.bxp=+x.bxp;if(abcOk(x.abc))l.abc=abcOk(x.abc);
+  if(+x.bxp>0)l.bxp=+x.bxp;else if(+x.pal>0&&+l.qty>0)l.bxp=+l.qty/+x.pal;   // solo «Pallet»: bultos por pallet = bultos ÷ pallets (ya convertido si venía en unidad del ERP)
+  if(abcOk(x.abc))l.abc=abcOk(x.abc);
   return l;
 }
 /* Detecta columnas en filas copiadas o leídas de un Excel. Reconoce el formato del proveedor
@@ -9415,8 +9416,7 @@ function pvFilas(rows){
     let abc=abcOk(cel(r,"abc"));
     if(!abc&&C.abc>=0){const no=new Set(["code","desc","ref","cont"].map(k=>C[k]).filter(i=>i>=0));
       for(let i=r.length-1;i>=0&&!abc;i--)if(!no.has(i))abc=abcOk(r[i])}
-    let bxp=num(cel(r,"bxp"));const pal=num(cel(r,"pal"));if(!(bxp>0)&&pal>0)bxp=q/pal;   // columna «Pallet» (pallets del SKU): bultos por pallet = cantidad ÷ pallets
-    out.push({code,qty:q,desc:cel(r,"desc"),fpl:num(cel(r,"fpl")),bxp,abc})}
+    out.push({code,qty:q,desc:cel(r,"desc"),fpl:num(cel(r,"fpl")),bxp:num(cel(r,"bxp")),pal:num(cel(r,"pal")),abc})}   // pal: columna «Pallet» (pallets del SKU)
   return {out,malas,hdr:h>=0,ref,cont};
 }
 function pvAgregarFilas(res,origen){

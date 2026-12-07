@@ -20,9 +20,11 @@ const CSV=`REF.,Contenedor,SKU,Producto,un. En Cont.,ML/KG Cont.,Pallet,ABC
  const a=await c.newPage();const errs=[];a.on('pageerror',x=>errs.push(x.message));
  await a.goto(B+'#panel');await a.evaluate(([u,k])=>{localStorage.clear();localStorage.setItem('inv_sb',JSON.stringify({url:u,key:'anon',admin:k,ok:true}));localStorage.setItem('inv_cfg',JSON.stringify({sup:true,dev:'pc'}))},[SBU,ADMIN]);
  await a.goto(B+'#prov');await a.reload();await a.waitForTimeout(2500);
- const r=await a.evaluate(t=>{const x=pvFilas(csvFilas(t,","));return {n:x.out.length,pal:x.out.map(l=>Math.round(l.qty/l.bxp*100)/100),ref:x.ref,cont:x.cont,abc:x.out.map(l=>l.abc).join(",")}},CSV);
+ const r=await a.evaluate(t=>{const x=pvFilas(csvFilas(t,","));const L=x.out.map(o=>pvLinea(o.code,o.qty,false,o.desc,o));return {n:x.out.length,pal:L.map(l=>Math.round(l.qty/l.bxp*100)/100),ref:x.ref,cont:x.cont,abc:x.out.map(l=>l.abc).join(",")}},CSV);
  check(r.n===8&&JSON.stringify(r.pal)==='[12,1,0.5,1.2,0.3,3.4,22.5,2.8]','Lee los pallets por SKU de la columna «Pallet» → '+JSON.stringify(r.pal));
  check(r.ref==='32-26'&&r.cont==='OERU4822817'&&r.abc==='A,B,B,NSO,NSO,OU,B,NSO','Referencia, contenedor y ABC siguen bien');
+ const e=await a.evaluate(()=>{const o={code:'140101',qty:500,pal:0.5};const l=pvLinea(o.code,o.qty,true,'',o);return {q:l.qty,f:l.f,p:Math.round(l.qty/l.bxp*100)/100}});
+ check(e.p===0.5&&e.q===20,'En «unidad del ERP» (500 kg = 20 sacos), los pallets siguen siendo 0,5 → '+JSON.stringify(e));
  await a.click('#pvNewTog');await a.waitForTimeout(500);
  await a.setInputFiles('#pvFile',{name:'CTR_DICIEMBRE.csv',mimeType:'text/csv',buffer:Buffer.from(CSV)});await a.waitForTimeout(1200);
  const t=(await a.textContent('#pvLines')).replace(/\s+/g,' ');
