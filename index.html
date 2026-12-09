@@ -9398,6 +9398,9 @@ function csvFilas(txt,sep){const rows=[];let row=[],c="",q=false;
     else if(ch==='"'&&c==="")q=true;else if(ch===sep){row.push(c);c=""}
     else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&txt[i+1]==="\n")i++;row.push(c);rows.push(row);row=[];c=""}else c+=ch}
   if(c!==""||row.length){row.push(c);rows.push(row)}return rows}
+/* Números del packing list: «1,800» o «12,000» (coma + grupos de 3 dígitos) son miles, no decimales; «1,234.5» es formato inglés. */
+function pvNum(v){if(typeof v==="number")return isFinite(v)?v:null;const t=norm(String(v==null?"":v)).replace(/\s/g,"");
+  if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t))return parseFloat(t.replace(/,/g,""));return num(v)}
 function pvFilas(rows){
   const R=rows.map(r=>r.map(c=>String(c==null?"":c).replace(/[▼▾⏷]/g,"").trim())).filter(r=>r.some(c=>c));let h=-1,C={};
   const col=(r,...res)=>{for(const re of res){const i=r.findIndex(x=>re.test(x));if(i>=0)return i}return -1};
@@ -9409,14 +9412,14 @@ function pvFilas(rows){
       um:col(r,/^(ml|m|mts|mt)\s*\/\s*(kg|kil)/,/^(u\.?m\.?|unidad)/),pal:col(r,/^pallets?$/)}}}
   if(h<0){C={code:0,qty:1,desc:-1,fpl:-1,bxp:-1,abc:-1,ref:-1,cont:-1,um:-1,pal:-1};const s=R.find(r=>r.length>=2);if(s&&num(s[1])==null&&num(s[2])!=null){C.desc=1;C.qty=2}}
   const datos=h>=0?R.slice(h+1):R,out=[],malas=[],cel=(r,k)=>C[k]>=0?(r[C[k]]||""):"";let ref="",cont="";
-  for(const r of datos){const code=codeStr(cel(r,"code"));const q=num(cel(r,"qty"));if(!code||/^total/i.test(code))continue;if(q==null||q<=0){malas.push(code);continue}
+  for(const r of datos){const code=codeStr(cel(r,"code"));const q=pvNum(cel(r,"qty"));if(!code||/^total/i.test(code))continue;if(q==null||q<=0){malas.push(code);continue}
     if(!ref)ref=cel(r,"ref");if(!cont)cont=cel(r,"cont");
     // ABC: la columna ABC si trae una clase válida; si no (fila corrida), la última celda de la fila que sea una clase,
     // sin mirar código, descripción, referencia ni contenedor (números y unidades como KG o ML nunca son clase).
     let abc=abcOk(cel(r,"abc"));
     if(!abc&&C.abc>=0){const no=new Set(["code","desc","ref","cont"].map(k=>C[k]).filter(i=>i>=0));
       for(let i=r.length-1;i>=0&&!abc;i--)if(!no.has(i))abc=abcOk(r[i])}
-    out.push({code,qty:q,desc:cel(r,"desc"),fpl:num(cel(r,"fpl")),bxp:num(cel(r,"bxp")),pal:num(cel(r,"pal")),abc})}   // pal: columna «Pallet» (pallets del SKU)
+    out.push({code,qty:q,desc:cel(r,"desc"),fpl:pvNum(cel(r,"fpl")),bxp:pvNum(cel(r,"bxp")),pal:pvNum(cel(r,"pal")),abc})}   // pal: columna «Pallet» (pallets del SKU)
   return {out,malas,hdr:h>=0,ref,cont};
 }
 function pvAgregarFilas(res,origen){
@@ -9431,7 +9434,7 @@ function pvAgregarFilas(res,origen){
 $("#pvFile").addEventListener("change",async e=>{const f=e.target.files&&e.target.files[0];e.target.value="";if(!f||!pvEd)return;
   try{const buf=await f.arrayBuffer();let rows;
     if(/\.(csv|txt)$/i.test(f.name)){const txt=new TextDecoder().decode(buf).replace(/^\uFEFF/,"");const l0=txt.split("\n")[0];rows=csvFilas(txt,l0.includes("\t")?"\t":l0.includes(";")?";":",")}
-    else{const wb=XLSX.read(buf,{type:"array"});const ws=wb.Sheets[wb.SheetNames[0]];rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:""})}
+    else{const wb=XLSX.read(buf,{type:"array"});const ws=wb.Sheets[wb.SheetNames[0]];rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:""})}   // raw: el número real de la celda (con formato, 1800 llegaba como "1,800" y se leía 1,8)
     pvAgregarFilas(pvFilas(rows),"Packing list "+f.name)}
   catch(er){toast("No se pudo leer el archivo. Prueba guardarlo como .xlsx o copia y pega las filas.")}});
 $("#pvPasteOk").onclick=()=>{if(!pvEd)return;const t=$("#pvPaste").value;if(!t.trim())return toast("Pega las filas copiadas desde Excel");
