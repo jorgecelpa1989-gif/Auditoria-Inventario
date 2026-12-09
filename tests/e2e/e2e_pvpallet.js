@@ -30,12 +30,14 @@ const CSV=`REF.,Contenedor,SKU,Producto,un. En Cont.,ML/KG Cont.,Pallet,ABC
  const t=(await a.textContent('#pvLines')).replace(/\s+/g,' ');
  check(/Pallets/.test(t)&&/22,5/.test(t)&&/43,7/.test(t),'La tabla del packing list muestra los pallets (22,5 del SKU 221802) y el total 43,7 → '+t.slice(-160));
  // números con separador de miles: CSV "1,800" y Excel 1800 con formato #,##0 → 1800 (no 1,8); decimales "1,5" siguen siendo 1,5
- const n=await a.evaluate(()=>{const x=pvFilas(csvFilas('SKU,Producto,Cantidad,Pallet\n140101,A,"1,800",2\n110107,B,"1,5",1\n221503,C,"12,500.5",1\n',','));return x.out.map(o=>o.qty)});
- check(JSON.stringify(n)==='[1800,1.5,12500.5]','CSV: "1,800" = 1800 · "1,5" = 1,5 · "12,500.5" = 12500,5 → '+JSON.stringify(n));
- const xb=Buffer.from(await a.evaluate(()=>{const ws=XLSX.utils.aoa_to_sheet([["SKU","Producto","Cantidad","Pallet"],["140101","A",1800,2],["110107","B",2.5,1]]);ws.C2.z="#,##0";ws.C3.z="#,##0.00";const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"PL");return XLSX.write(wb,{type:"base64",bookType:"xlsx"})}),'base64');
+ const n=await a.evaluate(()=>{const x=pvFilas(csvFilas('SKU,Producto,Cantidad,Pallet\n140101,A,"1,800",2\n110107,B,2.5,1\n221503,C,"12,500.5",1\n',','));return x.out.map(o=>o.qty)});
+ check(JSON.stringify(n)==='[1800,2.5,12500.5]','CSV en formato inglés: "1,800" = 1800 · "2.5" = 2,5 · "12,500.5" = 12500,5 → '+JSON.stringify(n));
+ const xb=Buffer.from(await a.evaluate(()=>{const ws=XLSX.utils.aoa_to_sheet([["SKU","Producto","Cantidad","Pallet"],["140101","A",1800,2],["110107","B",2.5,1],["221503","C",1.125,0.5]]);ws.C2.z="#,##0";ws.C3.z="#,##0.00";ws.C4.z="#,##0.000";const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"PL");return XLSX.write(wb,{type:"base64",bookType:"xlsx"})}),'base64');
  await a.evaluate(()=>{pvEd.lines=[];pvFormRender()});
  await a.setInputFiles('#pvFile',{name:'PL_miles.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:xb});await a.waitForTimeout(1200);
  const xq=await a.evaluate(()=>pvEd.lines.map(l=>[l.code,l.qty,Math.round(l.qty/l.bxp*100)/100]));
- check(JSON.stringify(xq)==='[["140101",1800,2],["110107",2.5,1]]','Excel con formato de miles: 1800 se lee 1800 (no 1,8) y los pallets siguen bien → '+JSON.stringify(xq));
+ check(JSON.stringify(xq)==='[["140101",1800,2],["110107",2.5,1],["221503",1.125,0.5]]','Excel: 1800 con formato de miles = 1800 (no 1,8) y 1,125 = 1,125 (no 1125); pallets bien → '+JSON.stringify(xq));
+ const cl=await a.evaluate(()=>pvFilas(csvFilas('SKU;Producto;Cantidad\n140101;A;1,250\n110107;B;1,5\n221503;C;2.300,5\n',';')).out.map(o=>o.qty));
+ check(JSON.stringify(cl)==='[1.25,1.5,2300.5]','CSV chileno (coma decimal): "1,250" = 1,25 · "1,5" = 1,5 · "2.300,5" = 2300,5 → '+JSON.stringify(cl));
  check(errs.length===0,'Sin errores JS '+errs.join(' | '));
  await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();
