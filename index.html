@@ -8571,7 +8571,7 @@ $("#dvXlsx").onclick=()=>{const d=devList.find(x=>x.id===devSel);if(!d)return;co
    Lo ven en tiempo real el supervisor y el jefe de producción.
    ===================================================================== */
 var ptData={pallets:[],cierres:[],puestos:{}}, ptAt=null, ptBusy=false, ptFilter="todos";
-/* Período: un día calendario (hoy y los 6 anteriores, de 00:00 a 23:59) o el turno actual. */
+/* Período: un día calendario (hoy y los 13 anteriores, de 00:00 a 23:59) o el turno actual. */
 const DIAS=["dom","lun","mar","mié","jue","vie","sáb"];
 function ptDias(){const sel=$("#ptDesde"),v=sel.value||"d0",h=new Date();h.setHours(0,0,0,0);
   const o=[];for(let i=0;i<14;i++){const d=new Date(h);d.setDate(h.getDate()-i);const f=`${DIAS[d.getDay()]} ${String(d.getDate()).padStart(2,"0")}-${String(d.getMonth()+1).padStart(2,"0")}-${d.getFullYear()}`;o.push([`d${i}`,i===0?`Hoy · ${f}`:i===1?`Ayer · ${f}`:f])}
