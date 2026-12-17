@@ -8696,20 +8696,20 @@ function ptRows(){
     const tR=(o.recs||[]).filter(d=>d.puesto!=="produccion"&&+d.qty>0).map(d=>d.t||d.rt).sort();let n=0;
     for(const r of L){if(!(pb+pr>1e-9))break;const ab=Math.min(pb,r.pe),ar=Math.min(pr,r.pe-ab),a=ab+ar;pb-=ab;pr-=ar;o.rc-=a;n++;
       r.pr=a;r.dif=a-r.pe;r.st=Math.abs(a-r.pe)<1e-9?"ok":"dif";r.alloc=ab>0?"bodega":"retail";r.hR=tR.length?[tR[Math.min(n-1,tR.length-1)]]:[]}
-    if(o.rc<1e-9)o.rc=0;o.nr=Math.max(0,o.nr-n);if(!o.nr&&o.rc>1e-9)o.nr=1;
-    if(!o.np&&!o.nr&&!(o.rc>1e-9)&&!(o.recs||[]).some(d=>d.puesto==="produccion"))SN.delete(k)}   // todo lo recibido quedó en sus pallets
-  const snRows=[...SN.values()].map(o=>{o.dif=o.rc-o.p;o.st=!o.nr&&!o.np?"anulado":!o.nr?"transito":!o.np?"sinprod":Math.abs(o.dif)<1e-9?"ok":o.dif<0?"faltan":"sobran";return o});
+    if(o.rc<1e-9){o.rc=0;o.nr=0}else o.nr=Math.max(1,o.nr-n);   // si quedó algo sin repartir, al menos 1 recepción
+    o.repartido=L.filter(r=>r.alloc).map(r=>r.pallet)}
+  const snRows=[...SN.values()].map(o=>{o.dif=o.rc-o.p;if(o.repartido&&o.repartido.length&&!o.np&&!o.nr){o.st="repartido";return o}o.st=!o.nr&&!o.np?"anulado":!o.nr?"transito":!o.np?"sinprod":Math.abs(o.dif)<1e-9?"ok":o.dif<0?"faltan":"sobran";return o});
   return {rows,ini,fin,snRows};
 }
-const PTST={anulado:["Anulado (en 0)","p-info"],ok:["Recibido OK","p-ok"],dif:["Diferencia de cantidad","p-bad"],otro:["Producto distinto","p-bad"],transito:["En tránsito","p-info"],sinprod:["Sin registro de producción","p-warn"]};
+const PTST={repartido:["Repartido en pallets","p-info"],anulado:["Anulado (en 0)","p-info"],ok:["Recibido OK","p-ok"],dif:["Diferencia de cantidad","p-bad"],otro:["Producto distinto","p-bad"],transito:["En tránsito","p-info"],sinprod:["Sin registro de producción","p-warn"]};
 function ptQ(t,r,n){if(t==null)return "";return qBC(t,r.ce,r.f,r.um)}
 /* Una sola tabla: pallets con número (uno a uno) + pallets sin número (una fila por producto). */
-const PTSN2ST={anulado:"anulado",ok:"ok",faltan:"dif",sobran:"dif",transito:"transito",sinprod:"sinprod"};
+const PTSN2ST={anulado:"anulado",ok:"ok",faltan:"dif",sobran:"dif",transito:"transito",sinprod:"sinprod",repartido:"repartido"};
 function ptTabla(){
   const {rows,ini,fin,snRows}=ptRows(),T=[];
   for(const r of rows)T.push({pallet:r.pallet,cod:r.cod,desc:r.desc,um:r.um,ce:r.ce,f:r.f,pe:r.pe,pr:r.pr,dif:r.dif,st:r.st,
     rec:r.r&&r.pr!=null?`✓ ${PTREC[r.r.puesto]||"Recibido"}${r.r.user?" · "+r.r.user:""}`:r.alloc?`✓ ${r.alloc==="retail"?"Retail":"Bodega"} (recibido sin N°)`:"",tE:r.e?r.e.t:null,tR:r.r?r.r.t:null,hE:r.e&&r.pe!=null?[r.e.t]:[],hR:r.r&&r.pr!=null?[r.r.t]:(r.hR||[]),dE:r.e||null,dR:r.r||null,uE:r.e?r.e.user||"":"",otro:r.st==="otro"?(r.r.desc||r.r.code):"",t:r.t});
-  for(const o of snRows)T.push({sn:true,pallet:ptSnPal(o),cod:o.cod,desc:o.desc,um:o.um,ce:o.ce,f:o.f,pe:o.np?o.p:null,pr:o.nr?o.rc:null,dif:o.np&&o.nr?o.dif:null,st:PTSN2ST[o.st]||o.st,
+  for(const o of snRows)T.push({sn:true,pallet:o.st==="repartido"?`Recepción sin N° · repartida en ${o.repartido.join(", ")}`:ptSnPal(o),cod:o.cod,desc:o.desc,um:o.um,ce:o.ce,f:o.f,pe:o.np?o.p:null,pr:o.nr?o.rc:null,dif:o.np&&o.nr?o.dif:null,st:PTSN2ST[o.st]||o.st,
     recs:o.recs||[],hE:ptHoras(o.recs,true),hR:ptHoras(o.recs,false),rec:o.nr?`${fmt(o.nr)} pallet${o.nr===1?"":"s"}${o.nrr?` (bodega ${fmt(o.nrb)} · retail ${fmt(o.nrr)})`:""}`:"",tE:null,tR:null,uE:"",otro:"",t:0,np:o.np,nd:o.nd||0,nr:o.nr,nrr:o.nrr||0});
   return {T,ini,fin};
 }

@@ -23,5 +23,13 @@ const ins=(lid,puesto,lado,pallet,qty,min,extra)=>sql(`insert into cb_pt(lid,pue
  const sn=T.find(r=>/Sin N°/.test(r[0]));check(sn&&sn[1]===250&&sn[2]==null,'La línea «Sin N°» queda solo con el registro sin número de producción (50 rollos = 250 m) → '+JSON.stringify(sn));
  const t=(await s.textContent('#ptRes')).replace(/\s+/g,' ');check(/P000004/.test(t)&&/P000005/.test(t)&&/P000006/.test(t)&&/recibido sin N°/.test(t),'La tabla muestra cada pallet y «recibido sin N°»');
  check(/^4 \/ 2/.test(await s.textContent('#ptKpis')),'KPI pallets: 4 entregados / 2 recibidos (3 con N° + 1 sin N° = 4) → '+(await s.textContent('#ptKpis')).slice(0,20));
+ // caso 2: 1 pallet de 100 que bodega recibe en 2 lecturas (50 + 50), sin otros registros
+ sql("delete from cb_pt");ins('q1','panel_prod','E','P000010',100,60,"||'{\"via\":\"pc\"}'::jsonb");
+ ins('b1','u_bod','R','SN-B1',50,20,"||'{\"sn\":true}'::jsonb");ins('b2','u_bod','R','SN-B2',50,10,"||'{\"sn\":true}'::jsonb");
+ await s.click('#ptTraer');await s.waitForTimeout(2500);
+ const T2=await s.evaluate(()=>ptTabla().T.map(r=>[r.pallet,r.pe,r.pr,r.st]));
+ check(T2.length===2&&T2[0][0]==='P000010'&&T2[0][3]==='ok'&&/repartida en P000010/.test(T2[1][0])&&T2[1][3]==='repartido','Pallet recibido en 2 lecturas: OK, sin línea «Sin N°» vacía → '+JSON.stringify(T2));
+ check(/^1 \/ 1/.test(await s.textContent('#ptKpis')),'KPI pallets 1 / 1 (no 1 / 2) → '+(await s.textContent('#ptKpis')).slice(0,12));
+ check(!!(await s.$('#ptRes [data-ptsn="221382"]')),'Las recepciones sin N° repartidas se pueden seguir viendo y corrigiendo');
  check(errs.length===0,'Sin errores JS '+errs.join(' | '));
  await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();
