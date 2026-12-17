@@ -27,6 +27,7 @@ const B='http://localhost:8811/index.html',SBU='https://test.supabase.co',ADMIN=
  await s.click('nav.tabs button[data-v="pt"]');await s.waitForTimeout(2500);
  const pt=(await s.textContent('#ptRes')).replace(/\s+/g,' ');
  check(/1 directo a picking/.test(pt)&&/P000001/.test(pt),'Recepción PT muestra el pallet P000001 y «1 directo a picking» → '+pt.slice(0,200));
+ check(/^1 \/ 1/.test(await s.textContent('#ptKpis')),'KPI pallets: el directo no cuenta como pallet (1 entregado = P000001) → '+(await s.textContent('#ptKpis')).slice(0,30));
  const L=JSON.parse(rpc('cb_pt_listar',{p_clave:ADMIN,p_desde:new Date(Date.now()-86400000).toISOString()}).body);
  check(L.pallets.filter(p=>p.puesto==='produccion').length===2,'Ambos cuentan como entrega de producción');
  // corregir/anular el directo

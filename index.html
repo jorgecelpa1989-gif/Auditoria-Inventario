@@ -8677,7 +8677,7 @@ function ptRows(){
   for(const d of ptData.pallets){const cv=!(d.ce&&+d.f>0&&+d.f!==1)&&cvSku.get(key(d.k||d.code));
     if(cv){d.ce=cv.ce;d.f=cv.f;if(!d.um||UMN(d.um)==="un")d.um=cv.um||d.um;d.convAp=true}   // registro antiguo sin conversión (p. ej. "10 un"): se lee como 10 ROLLOS
     if(snOf(d)){const t=Date.parse(d.t||d.rt);if(t<ini.getTime()||t>=fin)continue;const k=key(d.k||d.code),o=SN.get(k)||{cod:d.k||d.code,desc:d.desc||"",um:d.um||"",ce:d.ce||"",f:+d.f||1,np:0,nr:0,p:0,rc:0,nrb:0,nrr:0,rb:0,rr:0};
-      if(!o.desc&&d.desc)o.desc=d.desc;(o.recs=o.recs||[]).push(d);SN.set(k,o);if(!(+d.qty>0))continue;if(d.puesto==="produccion"){o.np++;o.p+=ptBase(d)}else{o.nr++;o.rc+=ptBase(d);if(d.puesto==="retail"){o.nrr++;o.rr+=ptBase(d)}else{o.nrb++;o.rb+=ptBase(d)}}SN.set(k,o);continue}
+      if(!o.desc&&d.desc)o.desc=d.desc;(o.recs=o.recs||[]).push(d);SN.set(k,o);if(!(+d.qty>0))continue;if(d.puesto==="produccion"){o.np++;o.p+=ptBase(d);if(d.dest==="picking")o.nd=(o.nd||0)+1}else{o.nr++;o.rc+=ptBase(d);if(d.puesto==="retail"){o.nrr++;o.rr+=ptBase(d)}else{o.nrb++;o.rb+=ptBase(d)}}SN.set(k,o);continue}
     const m=d.puesto==="produccion"?E:R,k=codeStr(d.pallet),o=m.get(k);if(!o||String(d.t)>String(o.t))m.set(k,d)}
   const rows=[];
   for(const k of new Set([...E.keys(),...R.keys()])){const e=E.get(k),r=R.get(k),ref=e||r,t=Date.parse((e||r).t||(e||r).rt);
@@ -8699,7 +8699,7 @@ function ptTabla(){
   for(const r of rows)T.push({pallet:r.pallet,cod:r.cod,desc:r.desc,um:r.um,ce:r.ce,f:r.f,pe:r.pe,pr:r.pr,dif:r.dif,st:r.st,
     rec:r.r&&r.pr!=null?`✓ ${PTREC[r.r.puesto]||"Recibido"}${r.r.user?" · "+r.r.user:""}`:"",tE:r.e?r.e.t:null,tR:r.r?r.r.t:null,hE:r.e&&r.pe!=null?[r.e.t]:[],hR:r.r&&r.pr!=null?[r.r.t]:[],dE:r.e||null,dR:r.r||null,uE:r.e?r.e.user||"":"",otro:r.st==="otro"?(r.r.desc||r.r.code):"",t:r.t});
   for(const o of snRows)T.push({sn:true,pallet:ptSnPal(o),cod:o.cod,desc:o.desc,um:o.um,ce:o.ce,f:o.f,pe:o.np?o.p:null,pr:o.nr?o.rc:null,dif:o.np&&o.nr?o.dif:null,st:PTSN2ST[o.st]||o.st,
-    recs:o.recs||[],hE:ptHoras(o.recs,true),hR:ptHoras(o.recs,false),rec:o.nr?`${fmt(o.nr)} pallet${o.nr===1?"":"s"}${o.nrr?` (bodega ${fmt(o.nrb)} · retail ${fmt(o.nrr)})`:""}`:"",tE:null,tR:null,uE:"",otro:"",t:0,np:o.np,nr:o.nr});
+    recs:o.recs||[],hE:ptHoras(o.recs,true),hR:ptHoras(o.recs,false),rec:o.nr?`${fmt(o.nr)} pallet${o.nr===1?"":"s"}${o.nrr?` (bodega ${fmt(o.nrb)} · retail ${fmt(o.nrr)})`:""}`:"",tE:null,tR:null,uE:"",otro:"",t:0,np:o.np,nd:o.nd||0,nr:o.nr});
   return {T,ini,fin};
 }
 const xF=t=>{const d=new Date(t);return isNaN(d)?"":fechaCL(ymd(d))},xH=t=>{const d=new Date(t);return isNaN(d)?"":d.toLocaleTimeString("es-CL",{hour12:false})},xFs=a=>[...new Set((a||[]).map(xF))].join(" · ");   // Excel: fecha y hora en columnas separadas
@@ -8748,7 +8748,7 @@ function renderPtPanel(){
   else $("#ptSides").innerHTML=[["produccion","🏭 Producción entrega"],["bodega","🏷️ Bodega recibe"],["retail","🛒 Picking retail retira"]].map(([p,t])=>{const x=P[p]||{},on=enLinea(x.visto),c=cier(p);
     return `<div class="mpSide"><span class="rl">${t}</span><div><span class="dot ${x.usado?(on?"on":"off"):""}"></span><b>${!x.usado?"Sin usuario vinculado":on?"En línea":"Sin señal"}</b>${x.visto&&!on?` <span class="small muted">· última señal ${hace(x.visto)}</span>`:""}</div><div class="small muted">${x.persona?esc(x.persona)+" · ":""}${c?"último cierre "+fmtDT(c):"sin cierres registrados"}</div></div>`}).join("");
   // 3 indicadores: pallets, SKU y unidades (bultos)
-  const nE=T.reduce((a,r)=>a+(r.sn?r.np:(r.pe!=null?1:0)),0), nR=T.reduce((a,r)=>a+(r.sn?r.nr:(r.pr!=null?1:0)),0);
+  const nE=T.reduce((a,r)=>a+(r.sn?r.np-(r.nd||0):(r.pe!=null?1:0)),0)   /* entregas directas a picking no son pallets */, nR=T.reduce((a,r)=>a+(r.sn?r.nr:(r.pr!=null?1:0)),0);
   const sku=new Set(T.map(r=>key(r.cod))).size;
   const bE=T.reduce((a,r)=>a+(r.pe!=null?r.pe/(r.ce&&r.f!==1?r.f:1):0),0), bR=T.reduce((a,r)=>a+(r.pr!=null?r.pr/(r.ce&&r.f!==1?r.f:1):0),0);
   $("#ptKpis").innerHTML=[[`${fmt(nE)} / ${fmt(nR)}`,"Pallets · entregados / recibidos"],[fmt(sku),"SKU · productos distintos"],[`${fmt2(bE)} / ${fmt2(bR)}`,"Unidades (bultos) · entregadas / recibidas"]].map(([v,l])=>`<div class="kpi"><span class="v">${v}</span><span class="l">${l}</span></div>`).join("");
@@ -9241,7 +9241,7 @@ function ppEtiqueta(d,re){const cv=ppCv(d),cod=d.k||d.code,ean=eanInt(cod),um=um
 function ppImprimir(html){let f=$("#ppFrame");if(f)f.remove();f=document.createElement("iframe");f.id="ppFrame";f.setAttribute("aria-hidden","true");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
   document.body.appendChild(f);const w=f.contentWindow;w.document.open();w.document.write(html);w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){toast("No se pudo abrir la impresión: "+e.message)}},350)}
 var ppL=[],ppBusy=false;
-const ppMsg=e=>/function|PGRST202|404/.test(e.message)?"Falta ejecutar en Supabase la actualización de etiquetas de PT.":e.message==="muy_antiguo"?"Ese pallet tiene más de 15 días: corrígelo desde Recepción PT.":({cantidad_invalida:"Escribe una cantidad mayor que 0.",datos_invalidos:"Elige un producto de la lista.",no_existe:"Ese pallet ya no existe."}[e.message]||movMsg(e));
+const ppMsg=e=>/function|PGRST202|404/.test(e.message)?"Falta ejecutar en Supabase la actualización del módulo 9 (etiquetas / entrega directa a picking).":e.message==="muy_antiguo"?"Ese pallet tiene más de 15 días: corrígelo desde Recepción PT.":({cantidad_invalida:"Escribe una cantidad mayor que 0.",datos_invalidos:"Elige un producto de la lista.",no_existe:"Ese pallet ya no existe."}[e.message]||movMsg(e));
 function ppItem(){const c=codeStr($("#ppCod").value);if(!c)return null;return pvFind(c)||(eanCod(c)?pvFind(eanCod(c)):null)}
 function ppInfo(){const it=ppItem(),c=$("#ppCod").value.trim(),q=num($("#ppQty").value),cv=it&&conv(it);
   $("#ppQL").textContent=it?`Cantidad (${cv?plural(it.ce).toLowerCase():umTxt(it.um)})`:"Cantidad";
