@@ -8671,8 +8671,7 @@ function ptRows(){
   if(!ini){const c=ptData.cierres.filter(x=>x.puesto==="produccion").map(x=>x.t).sort().at(-1);ini=c?new Date(c):new Date(new Date().setHours(0,0,0,0))}
   const E=new Map(),R=new Map();
   const SN=new Map();
-  const Rnum=new Set(ptData.pallets.filter(d=>d.puesto!=="produccion"&&!ptSNd(d)).map(d=>codeStr(d.pallet)));
-  const snOf=d=>ptSNd(d)||(d.via==="pc"&&d.puesto==="produccion"&&!Rnum.has(codeStr(d.pallet)));   // pallet etiquetado en el PC: si bodega no escaneó su N°, se cuadra por producto
+  const snOf=d=>ptSNd(d);   // los pallets etiquetados en el PC van cada uno en su línea (abajo se les asigna lo recibido sin N°)
   const cvSku=new Map();for(const d of ptData.pallets){convFix(d);if(d.ce&&+d.f>0&&+d.f!==1){const k=key(d.k||d.code);if(!cvSku.has(k))cvSku.set(k,{ce:d.ce,f:+d.f,um:d.um})}}
   for(const d of ptData.pallets){const cv=!(d.ce&&+d.f>0&&+d.f!==1)&&cvSku.get(key(d.k||d.code));
     if(cv){d.ce=cv.ce;d.f=cv.f;if(!d.um||UMN(d.um)==="un")d.um=cv.um||d.um;d.convAp=true}   // registro antiguo sin conversión (p. ej. "10 un"): se lee como 10 ROLLOS
@@ -8687,6 +8686,18 @@ function ptRows(){
     const pe=ea?ptBase(ea):null, pr=ra?ptBase(ra):null, otro=ea&&ra&&key(ea.k||ea.code)!==key(ra.k||ra.code);
     const st=!ea&&!ra?"anulado":!ra?"transito":!ea?"sinprod":otro?"otro":Math.abs(pr-pe)<1e-9?"ok":"dif";
     rows.push({pallet:k,cod:ref.k||ref.code,desc:ref.desc||(r&&r.desc)||"",um:ref.um||"",ce:ref.ce||"",f:+ref.f||1,e,r,pe,pr,dif:pe!=null&&pr!=null&&!otro?pr-pe:null,st,t})}
+  /* Pallets etiquetados en el PC (P000001…) que bodega recibió sin escanear su N°: lo recibido sin N° de ese código
+     se reparte entre sus pallets, del más antiguo al más nuevo; lo que sobra queda en la línea «Sin N°». */
+  const porK=new Map();for(const r of rows)if(r.e&&r.e.via==="pc"&&!r.r&&r.pe!=null){const k=key(r.cod);(porK.get(k)||porK.set(k,[]).get(k)).push(r)}
+  for(const [k,L] of porK){const o=SN.get(k);if(!o||!(o.rc>1e-9))continue;L.sort((a,b)=>String(a.e.t).localeCompare(String(b.e.t)));
+    // lo que retira picking cubre primero las entregas directas a picking; lo que recibe bodega va a los pallets con N°
+    const dirB=(o.recs||[]).filter(d=>d.puesto==="produccion"&&d.dest==="picking"&&+d.qty>0).reduce((a,d)=>a+ptBase(d),0);
+    let pb=o.rb||0,pr=Math.max(0,(o.rr||0)-dirB);
+    const tR=(o.recs||[]).filter(d=>d.puesto!=="produccion"&&+d.qty>0).map(d=>d.t||d.rt).sort();let n=0;
+    for(const r of L){if(!(pb+pr>1e-9))break;const ab=Math.min(pb,r.pe),ar=Math.min(pr,r.pe-ab),a=ab+ar;pb-=ab;pr-=ar;o.rc-=a;n++;
+      r.pr=a;r.dif=a-r.pe;r.st=Math.abs(a-r.pe)<1e-9?"ok":"dif";r.alloc=ab>0?"bodega":"retail";r.hR=tR.length?[tR[Math.min(n-1,tR.length-1)]]:[]}
+    if(o.rc<1e-9)o.rc=0;o.nr=Math.max(0,o.nr-n);if(!o.nr&&o.rc>1e-9)o.nr=1;
+    if(!o.np&&!o.nr&&!(o.rc>1e-9)&&!(o.recs||[]).some(d=>d.puesto==="produccion"))SN.delete(k)}   // todo lo recibido quedó en sus pallets
   const snRows=[...SN.values()].map(o=>{o.dif=o.rc-o.p;o.st=!o.nr&&!o.np?"anulado":!o.nr?"transito":!o.np?"sinprod":Math.abs(o.dif)<1e-9?"ok":o.dif<0?"faltan":"sobran";return o});
   return {rows,ini,fin,snRows};
 }
@@ -8697,7 +8708,7 @@ const PTSN2ST={anulado:"anulado",ok:"ok",faltan:"dif",sobran:"dif",transito:"tra
 function ptTabla(){
   const {rows,ini,fin,snRows}=ptRows(),T=[];
   for(const r of rows)T.push({pallet:r.pallet,cod:r.cod,desc:r.desc,um:r.um,ce:r.ce,f:r.f,pe:r.pe,pr:r.pr,dif:r.dif,st:r.st,
-    rec:r.r&&r.pr!=null?`✓ ${PTREC[r.r.puesto]||"Recibido"}${r.r.user?" · "+r.r.user:""}`:"",tE:r.e?r.e.t:null,tR:r.r?r.r.t:null,hE:r.e&&r.pe!=null?[r.e.t]:[],hR:r.r&&r.pr!=null?[r.r.t]:[],dE:r.e||null,dR:r.r||null,uE:r.e?r.e.user||"":"",otro:r.st==="otro"?(r.r.desc||r.r.code):"",t:r.t});
+    rec:r.r&&r.pr!=null?`✓ ${PTREC[r.r.puesto]||"Recibido"}${r.r.user?" · "+r.r.user:""}`:r.alloc?`✓ ${r.alloc==="retail"?"Retail":"Bodega"} (recibido sin N°)`:"",tE:r.e?r.e.t:null,tR:r.r?r.r.t:null,hE:r.e&&r.pe!=null?[r.e.t]:[],hR:r.r&&r.pr!=null?[r.r.t]:(r.hR||[]),dE:r.e||null,dR:r.r||null,uE:r.e?r.e.user||"":"",otro:r.st==="otro"?(r.r.desc||r.r.code):"",t:r.t});
   for(const o of snRows)T.push({sn:true,pallet:ptSnPal(o),cod:o.cod,desc:o.desc,um:o.um,ce:o.ce,f:o.f,pe:o.np?o.p:null,pr:o.nr?o.rc:null,dif:o.np&&o.nr?o.dif:null,st:PTSN2ST[o.st]||o.st,
     recs:o.recs||[],hE:ptHoras(o.recs,true),hR:ptHoras(o.recs,false),rec:o.nr?`${fmt(o.nr)} pallet${o.nr===1?"":"s"}${o.nrr?` (bodega ${fmt(o.nrb)} · retail ${fmt(o.nrr)})`:""}`:"",tE:null,tR:null,uE:"",otro:"",t:0,np:o.np,nd:o.nd||0,nr:o.nr,nrr:o.nrr||0});
   return {T,ini,fin};
