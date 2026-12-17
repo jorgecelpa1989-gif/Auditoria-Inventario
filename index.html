@@ -5330,6 +5330,35 @@ end $$;
 revoke all on function public.cb_sku_subir(text, jsonb, text), public.cb_sku_estado(text), public.cb_puesto_sku(text, text, timestamptz) from public;
 grant execute on function public.cb_sku_subir(text, jsonb, text), public.cb_sku_estado(text), public.cb_puesto_sku(text, text, timestamptz) to anon, authenticated;
 
+-- =====================================================================
+--  Producción PT (módulo 9): entrega DIRECTA A PICKING, sin etiqueta ni N° de pallet.
+--  Queda como entrega de producción (lado E) "sin número", marcada dest='picking', para que
+--  Recepción PT la cuadre por producto con lo que retira Picking retail. Solo agrega una función.
+-- =====================================================================
+create or replace function public.cb_pt_prod_directo(p_clave text, p_data jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_lid text; v_t timestamptz := now(); v_q numeric; v_f numeric; v_d jsonb;
+begin
+  perform cb_puede(p_clave, 'pt_producir');
+  if coalesce(trim(p_data->>'code'), '') = '' then raise exception 'datos_invalidos'; end if;
+  begin v_q := (p_data->>'qty')::numeric; v_f := coalesce(nullif(p_data->>'f', '')::numeric, 1);
+  exception when others then raise exception 'cantidad_invalida'; end;
+  if v_q is null or v_q <= 0 or v_q > 1000000 then raise exception 'cantidad_invalida'; end if;
+  v_lid := 'pc-' || encode(extensions.gen_random_bytes(8), 'hex');
+  v_d := jsonb_build_object('lid', v_lid, 'pallet', 'SN-' || upper(v_lid), 'sn', true, 'dest', 'picking', 'code', left(trim(p_data->>'code'), 40),
+    'k', left(trim(coalesce(nullif(p_data->>'k', ''), p_data->>'code')), 40), 'desc', left(coalesce(p_data->>'desc', ''), 200),
+    'um', left(coalesce(p_data->>'um', ''), 20), 'qty', v_q, 'user', left(coalesce(cb_sup_nombre(p_clave), nullif(p_data->>'user', ''), 'Supervisor'), 80),
+    't', v_t, 'via', 'pc');
+  if coalesce(p_data->>'ce', '') <> '' and v_f > 0 and v_f <> 1 then
+    v_d := v_d || jsonb_build_object('ce', left(p_data->>'ce', 20), 'f', v_f);
+  end if;
+  insert into cb_pt(lid, puesto, pallet, data, t, lado) values (v_lid, 'panel_prod', v_d->>'pallet', v_d, v_t, 'E');
+  return v_d;
+end $$;
+
+revoke all on function public.cb_pt_prod_directo(text, jsonb) from public;
+grant execute on function public.cb_pt_prod_directo(text, jsonb) to anon, authenticated;
+
 </script>
   </div>
 
@@ -5374,6 +5403,16 @@ grant execute on function public.cb_sku_subir(text, jsonb, text), public.cb_sku_
   <datalist id="ppList"></datalist>
   <div id="ppInfo" style="margin-top:10px;min-height:22px"></div>
   <p class="small muted" style="margin:8px 0 0">Cada pallet recibe un N° correlativo (P000001, P000002…) que nunca se repite. La etiqueta es para impresora térmica de 10×15 cm. Bodega escanea el código del producto (EAN-13) en su celular, como hoy, y Recepción PT lo cuadra por producto.</p>
+ </div>
+ <div class="card" id="pdCard">
+  <div class="eyebrow">🛒 Entrega directa a picking (sin etiqueta)</div>
+  <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:6px">
+   <label style="flex:2 1 260px;display:flex;flex-direction:column;gap:4px"><span class="small muted">Código del producto</span><input id="pdCod" list="ppList" autocomplete="off" spellcheck="false" placeholder="Código o nombre del producto"></label>
+   <label style="flex:1 1 140px;display:flex;flex-direction:column;gap:4px"><span class="small muted" id="pdQL">Cantidad</span><input id="pdQty" inputmode="decimal" autocomplete="off" placeholder="0" style="text-align:right"></label>
+   <button class="btn" id="pdOk" type="button" style="min-height:42px">🛒 Registrar entrega a picking</button>
+  </div>
+  <div id="pdInfo" style="margin-top:8px;min-height:20px"></div>
+  <p class="small muted" style="margin:6px 0 0">Para lo que sale de producción directo a Picking retail: no imprime etiqueta ni usa N° de pallet. Queda registrado como entrega de producción en <b>8 · Recepción PT</b> («directo a picking») y se cuadra por producto con lo que retira picking.</p>
  </div>
  <div class="card">
   <div class="row" style="gap:8px;flex-wrap:wrap"><div class="eyebrow">Pallets registrados en este PC</div><span class="sep"></span><input type="date" id="ppDia" aria-label="Día"><button class="btn sm" id="ppTraer" type="button">Actualizar</button></div>
@@ -6497,7 +6536,7 @@ const sbUrl=u=>{u=norm(u).replace(/\/+$/,"").replace(/\/rest\/v1.*$/,"");if(/^[a
 /* Permiso que exige cada función de panel (igual que en el servidor). "__admin" = solo el administrador. */
 const SUP_FN={cb_listar:"inv_ver",cb_sku_subir:"inv_operar",cb_sku_estado:"inv_ver",cb_conteo_foto:"inv_operar",cb_conteo_fotos:"inv_ver",cb_lecturas_de:"inv_ver",cb_conteo_codigos:"inv_ver",cb_catalogo_stock:"inv_ver",cb_crear:"inv_operar",cb_conteo_editar:"inv_operar",cb_conteo_asignar:"inv_operar",cb_finalizar:"inv_operar",cb_bloquear:"inv_operar",cb_liberar:"inv_operar",cb_catalogo_subir:"inv_operar",
   cb_mov_listar:"mp_ver",cb_mov_lecturas:"mp_ver",cb_mov_crear:"mp_solicitar",cb_mov_agregar_panel:"mp_operar",cb_mov_corregir:"mp_operar",cb_mov_activar:"mp_operar",cb_mov_extender:"mp_operar",cb_mov_asignar:"mp_operar",cb_mov_bloquear:"mp_operar",cb_mov_liberar:"mp_operar",cb_mov_eliminar:"mp_eliminar",cb_mov_restaurar:"mp_eliminar",cb_mov_anulados:"mp_ver",
-  cb_pt_listar:"pt_ver",cb_pt_prod_registrar:"pt_producir",cb_pt_prod_dia:"pt_producir",cb_pt_prod_impreso:"pt_producir",cb_pt_prod_corregir:"pt_producir",cb_pt_editar_panel:"pt_corregir",cb_pt_agregar_panel:"pt_corregir",cb_dev_listar:"dev_ver",cb_dev_crear_panel:"dev_crear",cb_dev_cerrar:"dev_cerrar",cb_dev_reabrir:"dev_cerrar",cb_dev_recibir_panel:"dev_cerrar",cb_dev_eliminar:"dev_eliminar",cb_dev_restaurar:"dev_eliminar",cb_dev_anulados:"dev_ver",
+  cb_pt_listar:"pt_ver",cb_pt_prod_registrar:"pt_producir",cb_pt_prod_directo:"pt_producir",cb_pt_prod_dia:"pt_producir",cb_pt_prod_impreso:"pt_producir",cb_pt_prod_corregir:"pt_producir",cb_pt_editar_panel:"pt_corregir",cb_pt_agregar_panel:"pt_corregir",cb_dev_listar:"dev_ver",cb_dev_crear_panel:"dev_crear",cb_dev_cerrar:"dev_cerrar",cb_dev_reabrir:"dev_cerrar",cb_dev_recibir_panel:"dev_cerrar",cb_dev_eliminar:"dev_eliminar",cb_dev_restaurar:"dev_eliminar",cb_dev_anulados:"dev_ver",
   cb_u_listar:"usr_admin|inv_operar|mp_operar",cb_puesto_estado:"usr_admin|inv_operar|mp_operar",cb_u_guardar:"usr_admin",cb_u_liberar:"usr_admin",cb_u_eliminar:"usr_admin",cb_puesto_link:"usr_admin",
   cb_prov_listar:"prov_ver",cb_prov_guardar:"prov_operar",cb_prov_agregar_panel:"prov_operar",cb_prov_corregir:"prov_operar",cb_prov_obs:"prov_operar",cb_prov_cerrar:"prov_operar",cb_prov_eliminar:"prov_eliminar",cb_prov_restaurar:"prov_eliminar",cb_prov_anulados:"prov_ver",cb_ubic_datos:"ubi_ver",cb_ubic_inv_aplicar:"ubi_operar",cb_ubic_inv_hist:"ubi_ver",cb_ubic_guardar:"ubi_operar",cb_ubic_mover_panel:"ubi_operar",cb_ubic_anular:"ubi_operar",
   cb_eliminar:"__admin",cb_configurar:"__admin",cb_prod_clave:"__admin",cb_prod_estado:"__admin",cb_prod_eliminar:"__admin",cb_sup_listar:"__admin",cb_sup_guardar:"__admin",cb_sup_link:"__admin",cb_sup_eliminar:"__admin"};
@@ -8638,7 +8677,7 @@ function ptRows(){
   for(const d of ptData.pallets){const cv=!(d.ce&&+d.f>0&&+d.f!==1)&&cvSku.get(key(d.k||d.code));
     if(cv){d.ce=cv.ce;d.f=cv.f;if(!d.um||UMN(d.um)==="un")d.um=cv.um||d.um;d.convAp=true}   // registro antiguo sin conversión (p. ej. "10 un"): se lee como 10 ROLLOS
     if(snOf(d)){const t=Date.parse(d.t||d.rt);if(t<ini.getTime()||t>=fin)continue;const k=key(d.k||d.code),o=SN.get(k)||{cod:d.k||d.code,desc:d.desc||"",um:d.um||"",ce:d.ce||"",f:+d.f||1,np:0,nr:0,p:0,rc:0,nrb:0,nrr:0,rb:0,rr:0};
-      if(!o.desc&&d.desc)o.desc=d.desc;(o.recs=o.recs||[]).push(d);SN.set(k,o);if(!(+d.qty>0))continue;if(d.puesto==="produccion"){o.np++;o.p+=ptBase(d)}else{o.nr++;o.rc+=ptBase(d);if(d.puesto==="retail"){o.nrr++;o.rr+=ptBase(d)}else{o.nrb++;o.rb+=ptBase(d)}}SN.set(k,o);continue}
+      if(!o.desc&&d.desc)o.desc=d.desc;(o.recs=o.recs||[]).push(d);SN.set(k,o);if(!(+d.qty>0))continue;if(d.puesto==="produccion"){o.np++;o.p+=ptBase(d);if(d.dest==="picking")o.nd=(o.nd||0)+1}else{o.nr++;o.rc+=ptBase(d);if(d.puesto==="retail"){o.nrr++;o.rr+=ptBase(d)}else{o.nrb++;o.rb+=ptBase(d)}}SN.set(k,o);continue}
     const m=d.puesto==="produccion"?E:R,k=codeStr(d.pallet),o=m.get(k);if(!o||String(d.t)>String(o.t))m.set(k,d)}
   const rows=[];
   for(const k of new Set([...E.keys(),...R.keys()])){const e=E.get(k),r=R.get(k),ref=e||r,t=Date.parse((e||r).t||(e||r).rt);
@@ -8660,7 +8699,7 @@ function ptTabla(){
   for(const r of rows)T.push({pallet:r.pallet,cod:r.cod,desc:r.desc,um:r.um,ce:r.ce,f:r.f,pe:r.pe,pr:r.pr,dif:r.dif,st:r.st,
     rec:r.r&&r.pr!=null?`✓ ${PTREC[r.r.puesto]||"Recibido"}${r.r.user?" · "+r.r.user:""}`:"",tE:r.e?r.e.t:null,tR:r.r?r.r.t:null,hE:r.e&&r.pe!=null?[r.e.t]:[],hR:r.r&&r.pr!=null?[r.r.t]:[],dE:r.e||null,dR:r.r||null,uE:r.e?r.e.user||"":"",otro:r.st==="otro"?(r.r.desc||r.r.code):"",t:r.t});
   for(const o of snRows)T.push({sn:true,pallet:ptSnPal(o),cod:o.cod,desc:o.desc,um:o.um,ce:o.ce,f:o.f,pe:o.np?o.p:null,pr:o.nr?o.rc:null,dif:o.np&&o.nr?o.dif:null,st:PTSN2ST[o.st]||o.st,
-    recs:o.recs||[],hE:ptHoras(o.recs,true),hR:ptHoras(o.recs,false),rec:o.nr?`${fmt(o.nr)} pallet${o.nr===1?"":"s"}${o.nrr?` (bodega ${fmt(o.nrb)} · retail ${fmt(o.nrr)})`:""}`:"",tE:null,tR:null,uE:"",otro:"",t:0,np:o.np,nr:o.nr});
+    recs:o.recs||[],hE:ptHoras(o.recs,true),hR:ptHoras(o.recs,false),rec:o.nr?`${fmt(o.nr)} pallet${o.nr===1?"":"s"}${o.nrr?` (bodega ${fmt(o.nrb)} · retail ${fmt(o.nrr)})`:""}`:"",tE:null,tR:null,uE:"",otro:"",t:0,np:o.np,nd:o.nd||0,nr:o.nr,nrr:o.nrr||0});
   return {T,ini,fin};
 }
 const xF=t=>{const d=new Date(t);return isNaN(d)?"":fechaCL(ymd(d))},xH=t=>{const d=new Date(t);return isNaN(d)?"":d.toLocaleTimeString("es-CL",{hour12:false})},xFs=a=>[...new Set((a||[]).map(xF))].join(" · ");   // Excel: fecha y hora en columnas separadas
@@ -8668,8 +8707,9 @@ const hm24=t=>new Date(t).toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-d
 const ptBul=(base,r)=>base==null?"":(r.ce&&r.f!==1?`<b>${fmt2(base/r.f)}</b> <span class="small muted">${esc(plural(r.ce))}</span>`:`<b>${fmt2(base)}</b> <span class="small muted">${esc(umTxt(r.um))}</span>`);
 const ptConv=(base,r)=>base==null?"":(r.ce&&r.f!==1?`${fmt2(base)} <span class="small muted">${esc(umTxt(r.um))}</span><span class="sub">1 ${esc(r.ce)} = ${fmt2(r.f)} ${esc(umTxt(r.um))}</span>`:'<span class="muted">—</span>');
 /* Fila por producto: si producción etiquetó pallets en el PC (módulo 9), se ven sus N° (P000001…) aunque bodega los reciba sin número. */
-function ptSnPal(o){const N=(o.recs||[]).filter(d=>d.via==="pc"&&d.puesto==="produccion"&&+d.qty>0).map(d=>String(d.pallet)).sort(),r=o.np-N.length;
-  return N.length?(N.length>3?`${N.slice(0,3).join(", ")} y ${fmt(N.length-3)} más`:N.join(", "))+(r>0?` · ${fmt(r)} sin N°`:""):`Sin N° · ${fmt(o.np)} pallet${o.np===1?"":"s"}`}
+function ptSnPal(o){const V=(o.recs||[]).filter(d=>d.via==="pc"&&d.puesto==="produccion"&&+d.qty>0),N=V.filter(d=>d.dest!=="picking").map(d=>String(d.pallet)).sort(),nd=V.length-N.length,r=o.np-N.length-nd;
+  const dir=nd?`${fmt(nd)} directo${nd===1?"":"s"} a picking`:"";
+  return N.length?(N.length>3?`${N.slice(0,3).join(", ")} y ${fmt(N.length-3)} más`:N.join(", "))+(dir?" · "+dir:"")+(r>0?` · ${fmt(r)} sin N°`:""):dir?dir+(r>0?` · ${fmt(r)} sin N°`:""):`Sin N° · ${fmt(o.np)} pallet${o.np===1?"":"s"}`}
 /* Filas "Sin N°": se abren para ver cada pallet registrado (producción y recepción) y corregir su cantidad. */
 var ptSnOpen=new Set();
 /* Horas de los registros sin número (sin contar los anulados en 0), en orden. */
@@ -8679,7 +8719,7 @@ function ptSnDet(r){const L=[...(r.recs||[])].sort((a,b)=>String(a.t||a.rt).loca
   const who=d=>d.puesto==="produccion"?"🏭 Producción entrega":d.puesto==="retail"?"🛒 Retail retira":"🏷️ Bodega recibe";
   return `<tr class="ptSnDet"><td colspan="10" style="background:var(--bg);padding:6px 12px"><div class="small" style="display:grid;grid-template-columns:max-content max-content max-content max-content 1fr;gap:6px 18px;align-items:baseline">`+
     L.map(d=>{const f=+d.f||+r.f||1,ce=d.ce||r.ce,um=umTxt(d.um||r.um),cv=ce&&f!==1;
-      return `<span>${who(d)}${d.via==="pc"?` · <b>${esc(d.pallet)}</b>`:""}</span><span class="muted">${hm24(d.t||d.rt)}</span><span>${esc(d.user||"")}</span><span style="white-space:nowrap">${+d.qty>0?"":'<s class="muted">'}<b>${fmt2(+d.qty||0)}</b> ${esc(cv?plural(ce):um)}${cv?` <span class="muted">= ${fmt2((+d.qty||0)*f)} ${esc(um)}</span>`:""}${+d.qty>0?"":'</s> <span class="muted">anulado</span>'}</span><span style="white-space:nowrap">${ptEdBtn(d).replace('<span class="sub">','<span>')}</span>`}).join("")+`</div>`+
+      return `<span>${who(d)}${d.via==="pc"?(d.dest==="picking"?" · <b>🛒 directo a picking</b>":` · <b>${esc(d.pallet)}</b>`):""}</span><span class="muted">${hm24(d.t||d.rt)}</span><span>${esc(d.user||"")}</span><span style="white-space:nowrap">${+d.qty>0?"":'<s class="muted">'}<b>${fmt2(+d.qty||0)}</b> ${esc(cv?plural(ce):um)}${cv?` <span class="muted">= ${fmt2((+d.qty||0)*f)} ${esc(um)}</span>`:""}${+d.qty>0?"":'</s> <span class="muted">anulado</span>'}</span><span style="white-space:nowrap">${ptEdBtn(d).replace('<span class="sub">','<span>')}</span>`}).join("")+`</div>`+
     (ptPuedeCorr()?`<div class="row" style="gap:6px;margin-top:6px"><span class="small muted">¿Falta un registro de este producto?</span><button class="btn sm" data-ptadd="E|${esc(r.cod)}">＋ Agregar entrega de producción</button><button class="btn sm" data-ptadd="R|${esc(r.cod)}">＋ Agregar recepción de bodega</button><button class="btn sm" data-ptadd="D|${esc(r.cod)}">＋ Agregar retiro de retail</button></div>`:"")+`</td></tr>`}
 /* Supervisor: corregir la cantidad de un registro de PT (de cualquier día). Queda anotado de → a. */
 function ptEdBtn(d){if(!d||!d.lid||!pvCan("pt_corregir"))return "";const ed=Array.isArray(d.ed)&&d.ed.length;
@@ -8708,7 +8748,7 @@ function renderPtPanel(){
   else $("#ptSides").innerHTML=[["produccion","🏭 Producción entrega"],["bodega","🏷️ Bodega recibe"],["retail","🛒 Picking retail retira"]].map(([p,t])=>{const x=P[p]||{},on=enLinea(x.visto),c=cier(p);
     return `<div class="mpSide"><span class="rl">${t}</span><div><span class="dot ${x.usado?(on?"on":"off"):""}"></span><b>${!x.usado?"Sin usuario vinculado":on?"En línea":"Sin señal"}</b>${x.visto&&!on?` <span class="small muted">· última señal ${hace(x.visto)}</span>`:""}</div><div class="small muted">${x.persona?esc(x.persona)+" · ":""}${c?"último cierre "+fmtDT(c):"sin cierres registrados"}</div></div>`}).join("");
   // 3 indicadores: pallets, SKU y unidades (bultos)
-  const nE=T.reduce((a,r)=>a+(r.sn?r.np:(r.pe!=null?1:0)),0), nR=T.reduce((a,r)=>a+(r.sn?r.nr:(r.pr!=null?1:0)),0);
+  const nE=T.reduce((a,r)=>a+(r.sn?r.np-(r.nd||0):(r.pe!=null?1:0)),0)   /* entregas directas a picking no son pallets */, nR=T.reduce((a,r)=>a+(r.sn?r.nr-Math.min(r.nd||0,r.nrr||0):(r.pr!=null?1:0)),0);   /* y su retiro por picking tampoco */
   const sku=new Set(T.map(r=>key(r.cod))).size;
   const bE=T.reduce((a,r)=>a+(r.pe!=null?r.pe/(r.ce&&r.f!==1?r.f:1):0),0), bR=T.reduce((a,r)=>a+(r.pr!=null?r.pr/(r.ce&&r.f!==1?r.f:1):0),0);
   $("#ptKpis").innerHTML=[[`${fmt(nE)} / ${fmt(nR)}`,"Pallets · entregados / recibidos"],[fmt(sku),"SKU · productos distintos"],[`${fmt2(bE)} / ${fmt2(bR)}`,"Unidades (bultos) · entregadas / recibidas"]].map(([v,l])=>`<div class="kpi"><span class="v">${v}</span><span class="l">${l}</span></div>`).join("");
@@ -9201,7 +9241,7 @@ function ppEtiqueta(d,re){const cv=ppCv(d),cod=d.k||d.code,ean=eanInt(cod),um=um
 function ppImprimir(html){let f=$("#ppFrame");if(f)f.remove();f=document.createElement("iframe");f.id="ppFrame";f.setAttribute("aria-hidden","true");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
   document.body.appendChild(f);const w=f.contentWindow;w.document.open();w.document.write(html);w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){toast("No se pudo abrir la impresión: "+e.message)}},350)}
 var ppL=[],ppBusy=false;
-const ppMsg=e=>/function|PGRST202|404/.test(e.message)?"Falta ejecutar en Supabase la actualización de etiquetas de PT.":e.message==="muy_antiguo"?"Ese pallet tiene más de 15 días: corrígelo desde Recepción PT.":({cantidad_invalida:"Escribe una cantidad mayor que 0.",datos_invalidos:"Elige un producto de la lista.",no_existe:"Ese pallet ya no existe."}[e.message]||movMsg(e));
+const ppMsg=e=>/function|PGRST202|404/.test(e.message)?"Falta ejecutar en Supabase la actualización del módulo 9 (etiquetas / entrega directa a picking).":e.message==="muy_antiguo"?"Ese pallet tiene más de 15 días: corrígelo desde Recepción PT.":({cantidad_invalida:"Escribe una cantidad mayor que 0.",datos_invalidos:"Elige un producto de la lista.",no_existe:"Ese pallet ya no existe."}[e.message]||movMsg(e));
 function ppItem(){const c=codeStr($("#ppCod").value);if(!c)return null;return pvFind(c)||(eanCod(c)?pvFind(eanCod(c)):null)}
 function ppInfo(){const it=ppItem(),c=$("#ppCod").value.trim(),q=num($("#ppQty").value),cv=it&&conv(it);
   $("#ppQL").textContent=it?`Cantidad (${cv?plural(it.ce).toLowerCase():umTxt(it.um)})`:"Cantidad";
@@ -9225,24 +9265,43 @@ $("#ppOk").onclick=async()=>{if(ppBusy)return;const it=ppInfo(),q=num($("#ppQty"
     ppImprimir(ppEtiqueta(d,false));toast(`✓ Pallet ${d.pallet} registrado · imprimiendo etiqueta`);
     $("#ppCod").value="";$("#ppQty").value="";ppInfo();$("#ppCod").focus();if($("#ppDia").value!==ymd(new Date()))$("#ppDia").value=ymd(new Date());ppLoad()}
   catch(e){toast(ppMsg(e))}finally{ppBusy=false;b.disabled=false}};
+/* Entrega directa a picking: sin etiqueta ni N° de pallet (queda "sin número", marcada dest=picking). */
+function pdItem(){const c=codeStr($("#pdCod").value);if(!c)return null;return pvFind(c)||(eanCod(c)?pvFind(eanCod(c)):null)}
+function pdInfo(){const it=pdItem(),c=$("#pdCod").value.trim(),q=num($("#pdQty").value),cv=it&&conv(it);
+  $("#pdQL").textContent=it?`Cantidad (${cv?plural(it.ce).toLowerCase():umTxt(it.um)})`:"Cantidad";
+  $("#pdInfo").innerHTML=!c?"":!it?'<span style="color:var(--bad)">Ese código no está en la lista de productos.</span>':
+    `<b>${esc(it.desc)}</b>${cv?` <span class="muted">· 1 ${esc(it.ce)} = ${fmt2(it.f)} ${esc(umTxt(it.um))}</span>`:""}${q>0&&cv?` <span class="pill p-info" style="margin-left:6px">${fmt2(q)} ${esc(q===1?it.ce:plural(it.ce))} = ${fmt2(q*(+it.f))} ${esc(umTxt(it.um))}</span>`:""}`;return it}
+$("#pdCod").addEventListener("input",pdInfo);$("#pdQty").addEventListener("input",pdInfo);
+$("#pdCod").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(pdItem())$("#pdQty").focus()}});
+$("#pdQty").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("#pdOk").click()}});
+$("#pdOk").onclick=async()=>{if(ppBusy)return;const it=pdInfo(),q=num($("#pdQty").value);
+  if(!it){toast("Elige un producto de la lista");return $("#pdCod").focus()}
+  if(q==null||q<=0){toast("Escribe la cantidad");return $("#pdQty").focus()}
+  if(!navigator.onLine)return toast("Sin conexión: vuelve a intentar cuando haya señal.");
+  const b=$("#pdOk");ppBusy=true;b.disabled=true;
+  try{await rpc(SB,"cb_pt_prod_directo",{p_clave:SB.admin,p_data:{code:it.cod,k:it.cod,desc:it.desc||"",um:umTxt(it.um),ce:conv(it)?it.ce:"",f:conv(it)?+it.f:1,qty:q}});
+    toast(`✓ Entrega directa a picking registrada: ${fmt2(q)} ${conv(it)?(q===1?it.ce:plural(it.ce)):umTxt(it.um)} de ${it.cod}`);
+    $("#pdCod").value="";$("#pdQty").value="";pdInfo();$("#pdCod").focus();if($("#ppDia").value!==ymd(new Date()))$("#ppDia").value=ymd(new Date());ppLoad()}
+  catch(e){toast(ppMsg(e))}finally{ppBusy=false;b.disabled=false}};
 $("#ppTraer").onclick=()=>ppLoad();$("#ppDia").onchange=()=>ppLoad();
 async function ppLoad(){const dia=$("#ppDia").value,tb=$("#ppTbl");if(!dia||!nubeOn())return;
   try{ppL=await rpc(SB,"cb_pt_prod_dia",{p_clave:SB.admin,p_dia:dia})||[]}catch(e){tb.innerHTML=`<tr><td class="muted">${esc(ppMsg(e))}</td></tr>`;return}
   const vig=ppL.filter(d=>+d.qty>0);
-  $("#ppRes").textContent=`${fmt(vig.length)} pallet${vig.length===1?"":"s"} · ${fmt(new Set(vig.map(d=>key(d.k||d.code))).size)} productos${ppL.length>vig.length?` · ${fmt(ppL.length-vig.length)} anulado${ppL.length-vig.length===1?"":"s"}`:""}`;
+  const nd=vig.filter(d=>d.dest==="picking").length,npl=vig.length-nd;$("#ppRes").textContent=`${fmt(npl)} pallet${npl===1?"":"s"}${nd?` · ${fmt(nd)} directo${nd===1?"":"s"} a picking`:""} · ${fmt(new Set(vig.map(d=>key(d.k||d.code))).size)} productos${ppL.length>vig.length?` · ${fmt(ppL.length-vig.length)} anulado${ppL.length-vig.length===1?"":"s"}`:""}`;
   tb.innerHTML=ppL.length?`<thead><tr><th>Pallet</th><th>Hora</th><th>Código</th><th>Descripción</th><th class="num">Cantidad</th><th class="num">Conversión</th><th>Impresiones</th><th></th></tr></thead><tbody>`+
     ppL.slice().reverse().map(d=>{const cv=ppCv(d),q=+d.qty||0,an=q===0,ed=Array.isArray(d.ed)&&d.ed.length,ni=Array.isArray(d.imp)?d.imp.length:0;
-      return `<tr${an?' style="opacity:.55"':""}><td class="code"><b>${esc(d.pallet)}</b></td><td>${hm24(d.rt||d.t)}</td><td class="code">${esc(d.k||d.code)}</td><td class="desc">${esc(d.desc||"")}${ed?`<span class="sub" style="color:var(--warn)">corregido: ${d.ed.map(x=>`${fmt2(+x.de)} → ${fmt2(+x.a)}`).join(" · ")}</span>`:""}</td>
+      const dir=d.dest==="picking";
+      return `<tr${an?' style="opacity:.55"':""}><td class="code">${dir?'<span class="pill p-info">🛒 Directo a picking</span>':`<b>${esc(d.pallet)}</b>`}</td><td>${hm24(d.rt||d.t)}</td><td class="code">${esc(d.k||d.code)}</td><td class="desc">${esc(d.desc||"")}${ed?`<span class="sub" style="color:var(--warn)">corregido: ${d.ed.map(x=>`${fmt2(+x.de)} → ${fmt2(+x.a)}`).join(" · ")}</span>`:""}</td>
       <td class="num">${an?'<span class="pill p-bad">Anulado</span>':`${fmt2(q)} ${esc(cv?(q===1?d.ce:plural(d.ce)):umTxt(d.um))}`}</td><td class="num">${an?"":`${fmt2(cv?q*(+d.f):q)} ${esc(umTxt(d.um))}`}</td>
-      <td class="small" title="${esc((d.imp||[]).map(fmtDT).join("\n"))}">${ni?fmt(ni)+(ni===1?" vez":" veces"):"—"}</td>
-      <td style="white-space:nowrap">${an?"":`<button class="btn sm" data-ppre="${esc(d.lid)}" type="button">🖨 Reimprimir</button> `}<button class="btn sm" data-pped="${esc(d.lid)}" type="button">✎ Corregir</button></td></tr>`}).join("")+"</tbody>"
+      <td class="small" title="${esc((d.imp||[]).map(fmtDT).join("\n"))}">${dir?"sin etiqueta":ni?fmt(ni)+(ni===1?" vez":" veces"):"—"}</td>
+      <td style="white-space:nowrap">${an||dir?"":`<button class="btn sm" data-ppre="${esc(d.lid)}" type="button">🖨 Reimprimir</button> `}<button class="btn sm" data-pped="${esc(d.lid)}" type="button">✎ Corregir</button></td></tr>`}).join("")+"</tbody>"
     :'<tr><td class="muted">No hay pallets registrados desde el PC ese día.</td></tr>';
   $$("#ppTbl [data-ppre]").forEach(b=>b.onclick=async()=>{const d=ppL.find(x=>x.lid===b.dataset.ppre);if(!d)return;b.disabled=true;
     try{await rpc(SB,"cb_pt_prod_impreso",{p_clave:SB.admin,p_lid:d.lid});ppImprimir(ppEtiqueta(d,true));ppLoad()}catch(e){toast(ppMsg(e));b.disabled=false}});
   $$("#ppTbl [data-pped]").forEach(b=>b.onclick=async()=>{const d=ppL.find(x=>x.lid===b.dataset.pped);if(!d)return;const u=ppCv(d)?plural(d.ce).toLowerCase():umTxt(d.um);
-    const v=prompt(`Pallet ${d.pallet} · ${d.desc||d.code}\nNueva cantidad (en ${u}). Escribe 0 para anular el pallet:`,fmt2(d.qty));if(v==null)return;const q=num(v);
-    if(q==null||q<0)return toast("Escribe una cantidad (0 o más)");if(q===0&&!confirm(`¿Anular el pallet ${d.pallet}?\nQueda en 0 (no cuenta) y se puede volver a corregir. Retira la etiqueta del pallet.`))return;
-    try{await rpc(SB,"cb_pt_prod_corregir",{p_clave:SB.admin,p_lid:d.lid,p_qty:q});toast(q===0?`Pallet ${d.pallet} anulado`:"Cantidad corregida · reimprime la etiqueta");ppLoad()}catch(e){toast(ppMsg(e))}})}
+    const nom=d.dest==="picking"?"Entrega directa a picking":`Pallet ${d.pallet}`;const v=prompt(`${nom} · ${d.desc||d.code}\nNueva cantidad (en ${u}). Escribe 0 para anular:`,fmt2(d.qty));if(v==null)return;const q=num(v);
+    if(q==null||q<0)return toast("Escribe una cantidad (0 o más)");if(q===0&&!confirm(d.dest==="picking"?"¿Anular esta entrega directa a picking?\nQueda en 0 (no cuenta) y se puede volver a corregir.":`¿Anular el pallet ${d.pallet}?\nQueda en 0 (no cuenta) y se puede volver a corregir. Retira la etiqueta del pallet.`))return;
+    try{await rpc(SB,"cb_pt_prod_corregir",{p_clave:SB.admin,p_lid:d.lid,p_qty:q});toast(q===0?(d.dest==="picking"?"Entrega directa anulada":`Pallet ${d.pallet} anulado`):(d.dest==="picking"?"Cantidad corregida":"Cantidad corregida · reimprime la etiqueta"));ppLoad()}catch(e){toast(ppMsg(e))}})}
 /* =====================================================================
    SKU activos: el panel 1 carga la lista (Código · Producto · FAMILIA); todos los celulares la consultan.
    ===================================================================== */
