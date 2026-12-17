@@ -8696,7 +8696,10 @@ function ptRows(){
     const tR=(o.recs||[]).filter(d=>d.puesto!=="produccion"&&+d.qty>0).map(d=>d.t||d.rt).sort();let n=0;
     for(const r of L){if(!(pb+pr>1e-9))break;const ab=Math.min(pb,r.pe),ar=Math.min(pr,r.pe-ab),a=ab+ar;pb-=ab;pr-=ar;o.rc-=a;n++;
       r.pr=a;r.dif=a-r.pe;r.st=Math.abs(a-r.pe)<1e-9?"ok":"dif";r.alloc=ab>0?"bodega":"retail";r.hR=tR.length?[tR[Math.min(n-1,tR.length-1)]]:[]}
-    if(o.rc<1e-9){o.rc=0;o.nr=0}else o.nr=Math.max(1,o.nr-n);   // si quedó algo sin repartir, al menos 1 recepción
+    // lecturas de recepción que quedaron completas dentro de los pallets (no pallets): el resto sigue en la línea «Sin N°»
+    {let usado=(o.rb||0)+Math.max(0,(o.rr||0)-dirB)-pb-pr,nu=0;const RL=(o.recs||[]).filter(d=>d.puesto!=="produccion"&&+d.qty>0).sort((a,b)=>String(a.t||a.rt).localeCompare(String(b.t||b.rt)));
+     for(const d of RL){const v=ptBase(d);if(usado+1e-9>=v){usado-=v;nu++}else break}
+     if(o.rc<1e-9){o.rc=0;o.nr=0}else o.nr=Math.max(1,o.nr-nu)}
     o.repartido=L.filter(r=>r.alloc).map(r=>r.pallet)}
   const snRows=[...SN.values()].map(o=>{o.dif=o.rc-o.p;if(o.repartido&&o.repartido.length&&!o.np&&!o.nr){o.st="repartido";return o}o.st=!o.nr&&!o.np?"anulado":!o.nr?"transito":!o.np?"sinprod":Math.abs(o.dif)<1e-9?"ok":o.dif<0?"faltan":"sobran";return o});
   return {rows,ini,fin,snRows};
@@ -8766,7 +8769,7 @@ function renderPtPanel(){
   const F=[["todos","Todos",T.length],["dif","Con diferencia",cnt(["dif","otro"])],["transito","En tránsito",cnt(["transito"])],["sinprod","Sin registro de producción",cnt(["sinprod"])],["ok","Recibidos OK",cnt(["ok"])]];
   $("#ptChips").innerHTML=F.map(([f,l,n])=>`<button class="chip" data-f="${f}" aria-pressed="${ptFilter===f}">${l} · ${fmt(n)}</button>`).join("");
   $$("#ptChips .chip").forEach(b=>b.onclick=()=>{ptFilter=b.dataset.f;renderPtPanel()});
-  const q=deacc($("#ptQ").value), ord={dif:0,otro:1,sinprod:2,transito:3,ok:4,anulado:5};
+  const q=deacc($("#ptQ").value), ord={dif:0,otro:1,sinprod:2,transito:3,ok:4,repartido:5,anulado:6};
   let f=T.filter(r=>ptFilter==="todos"||(ptFilter==="dif"?["dif","otro"].includes(r.st):r.st===ptFilter));
   if(q)f=f.filter(r=>deacc(r.pallet+" "+r.cod+" "+r.desc).includes(q));
   f.sort((a,b)=>ord[a.st]-ord[b.st]||b.t-a.t);

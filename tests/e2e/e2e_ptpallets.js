@@ -31,5 +31,9 @@ const ins=(lid,puesto,lado,pallet,qty,min,extra)=>sql(`insert into cb_pt(lid,pue
  check(T2.length===2&&T2[0][0]==='P000010'&&T2[0][3]==='ok'&&/repartida en P000010/.test(T2[1][0])&&T2[1][3]==='repartido','Pallet recibido en 2 lecturas: OK, sin línea «Sin N°» vacía → '+JSON.stringify(T2));
  check(/^1 \/ 1/.test(await s.textContent('#ptKpis')),'KPI pallets 1 / 1 (no 1 / 2) → '+(await s.textContent('#ptKpis')).slice(0,12));
  check(!!(await s.$('#ptRes [data-ptsn="221382"]')),'Las recepciones sin N° repartidas se pueden seguir viendo y corrigiendo');
+ // caso 3: 3 lecturas de 50 para un pallet de 100 → el sobrante es 1 lectura (no 2)
+ ins('b3','u_bod','R','SN-B3',50,5,"||'{\"sn\":true}'::jsonb");await s.click('#ptTraer');await s.waitForTimeout(2500);
+ const T3=await s.evaluate(()=>ptTabla().T.map(r=>[r.pallet,r.pe,r.pr,r.st]));
+ check(T3[0][3]==='ok'&&/^1 \/ 2/.test(await s.textContent('#ptKpis'))&&T3.some(r=>r[2]===250&&r[3]==='sinprod'),'3 lecturas para 1 pallet: el pallet OK y el sobrante cuenta 1 recepción (KPI 1 / 2) → '+JSON.stringify(T3));
  check(errs.length===0,'Sin errores JS '+errs.join(' | '));
  await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();
