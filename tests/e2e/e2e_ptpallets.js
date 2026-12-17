@@ -35,5 +35,12 @@ const ins=(lid,puesto,lado,pallet,qty,min,extra)=>sql(`insert into cb_pt(lid,pue
  ins('b3','u_bod','R','SN-B3',50,5,"||'{\"sn\":true}'::jsonb");await s.click('#ptTraer');await s.waitForTimeout(2500);
  const T3=await s.evaluate(()=>ptTabla().T.map(r=>[r.pallet,r.pe,r.pr,r.st]));
  check(T3[0][3]==='ok'&&/^1 \/ 2/.test(await s.textContent('#ptKpis'))&&T3.some(r=>r[2]===250&&r[3]==='sinprod'),'3 lecturas para 1 pallet: el pallet OK y el sobrante cuenta 1 recepción (KPI 1 / 2) → '+JSON.stringify(T3));
+ // caso 4: entrega directa 80 que retail retira (80) + pallet 100 que bodega recibe 50 + 50 → sobrante sin N° = 1 recepción (la de retail)
+ sql("delete from cb_pt");ins('q4','panel_prod','E','P000020',100,90,"||'{\"via\":\"pc\"}'::jsonb");
+ ins('dd','panel_prod','E','SN-PC-DD',80,85,"||'{\"via\":\"pc\",\"sn\":true,\"dest\":\"picking\"}'::jsonb");
+ ins('rr','u_ret','D','SN-RR',80,80,"||'{\"sn\":true}'::jsonb");ins('c1','u_bod','R','SN-C1',50,20,"||'{\"sn\":true}'::jsonb");ins('c2','u_bod','R','SN-C2',50,10,"||'{\"sn\":true}'::jsonb");
+ await s.click('#ptTraer');await s.waitForTimeout(2500);
+ const T4=await s.evaluate(()=>ptTabla().T.map(r=>[r.pallet,r.pe,r.pr,r.st,r.nr]));
+ check(T4.find(r=>r[0]==='P000020')[3]==='ok'&&T4.some(r=>r[4]===1&&r[3]==='ok'),'Directo + retiro retail + pallet en 2 lecturas: pallet OK y línea sin N° con 1 recepción (retail) → '+JSON.stringify(T4));
  check(errs.length===0,'Sin errores JS '+errs.join(' | '));
  await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();
