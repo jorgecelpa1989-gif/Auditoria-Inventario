@@ -8192,8 +8192,14 @@ async function dvAbrir(modo){
   dvModo=modo||(puDevCarga()?"carga":"rec");puVista="dev";puestoApply();
   $("#dvTitle").textContent=dvModoRec()?"Recepción de devoluciones":"Devolución a bodega"+(PST.area?" · "+PST.area:"");
   await dvCatalogo();
-  try{await puDevRefresh(dvModo)}catch(e){}
-  if(dv&&dv.puesto===PST.puesto&&!dv.fin&&dv.modo===dvModo)return dvWork();
+  let ok=true;try{await puDevRefresh(dvModo)}catch(e){ok=false}
+  if(dv&&dv.puesto===PST.puesto&&!dv.fin&&dv.modo===dvModo){
+    // Recepción: si esa devolución ya la recibió otra persona (o el panel) o se cerró, el celular no se queda pegado en ella
+    const viva=dvModo!=="rec"||!ok||puDevModo!==dvModo||(puDev||[]).some(x=>x.id===dv.id&&!x.recibido);
+    if(viva)return dvWork();
+    if(!dv.dirty){dv=null;dvSave()}
+    else{dvWork();return confirmBox("Esta devolución ya fue recibida o cerrada (por otra persona o desde el panel). ¿Descartar lo que quedó en este celular y ver las devoluciones nuevas?",()=>{dv=null;dvSave();dvHomeRender()},"#dvConfirm")}
+  }
   dvHomeRender();
 }
 function dvRowHtml(d,ro){
