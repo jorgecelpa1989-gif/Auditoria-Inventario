@@ -729,7 +729,7 @@ body.op .menuBtn,body.mov .menuBtn,body.puesto .menuBtn,body.locked .menuBtn{dis
     <div id="ptSync" style="margin-top:6px"></div>
     <p class="small muted" style="margin:6px 0 0">Muestra lo que registraste en el día elegido (de 00:00 a 23:59). Puedes corregir una cantidad (0 = anular); cada corrección queda anotada para el supervisor.</p>
     <div class="tbl"><table id="ptPrevList"></table></div>
-    <details id="ptAddBox" hidden style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">＋ Agregar un pallet que faltó ese día</summary>
+    <details id="ptAddBox" hidden style="margin-top:8px"><summary id="ptAddSum" style="cursor:pointer;font-weight:600">＋ Agregar un pallet que faltó ese día</summary>
       <label class="f" id="ptAddPalL">N° de pallet (opcional)<input id="ptAddPal" autocomplete="off" autocapitalize="characters" placeholder="Vacío = sin número"></label>
       <label class="f">Producto (código)<input id="ptAddCod" autocomplete="off" autocapitalize="characters" placeholder="Código o código de barras"></label>
       <div class="small" id="ptAddInfo"></div>
@@ -8073,7 +8073,11 @@ $("#ptAddOk").onclick=async()=>{const dia=$("#ptPrevDia").value,it=ptAddInfo(),q
   try{await prpc("cb_pt_agregar_dia",{p_dia:dia,p_hora:$("#ptAddHora").value||"12:00",p_data:{pallet:pal||"",sn:!pal,code:it.cod,k:it.cod,desc:it.desc,um:it.um,ce:it.ce||"",f:+it.f||1,qty:q,user:PST.persona||""}});
     $("#ptAddPal").value="";$("#ptAddCod").value="";$("#ptAddQty").value="";ptAddInfo();toast("Pallet agregado a ese día");await ptPrevLoad()}
   catch(e){toast(/function|PGRST202|404/.test(e.message)?"Falta la actualización 14 en Supabase.":puMsg(e))}finally{b.disabled=false}};
-async function ptPrevLoad(){const dia=$("#ptPrevDia").value,tb=$("#ptPrevList");$("#ptAddBox").hidden=!dia;if(!dia){tb.innerHTML="";return}
+async function ptPrevLoad(){const dia=$("#ptPrevDia").value,tb=$("#ptPrevList");
+  // día anterior: el cuadro para registrar en ese día aparece abierto y con la fecha (hoy se registra arriba, como siempre)
+  {const pas=!!dia&&dia!==ymd(new Date()),bx=$("#ptAddBox"),was=!bx.hidden&&bx.dataset.dia===dia;bx.hidden=!pas;bx.dataset.dia=dia||"";
+   if(pas){const op=$("#ptPrevDia").selectedOptions[0];$("#ptAddSum").textContent=`＋ Registrar un pallet del ${(op?op.textContent:dia).replace(/^Ayer · /,"")}`;if(!was)bx.open=true}}
+  if(!dia){tb.innerHTML="";return}
   tb.innerHTML='<tr><td class="muted">Cargando…</td></tr>';
   try{const L=await prpc("cb_pt_dia",{p_dia:dia})||[];
     for(const l of L)if(!(l.ce&&+l.f>0&&+l.f!==1)){const it=ptFind(l.k||l.code);if(conv(it)){l.ce=it.ce;l.f=+it.f;if(!l.um||UMN(l.um)==="un")l.um=umTxt(it.um);l.convAp=true}}   // registro antiguo sin bulto: se muestra con el de la lista de productos
