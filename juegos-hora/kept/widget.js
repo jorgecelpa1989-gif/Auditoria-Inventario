@@ -85,20 +85,34 @@ const play = (ctx, f) => { const g = tabOf(ctx), [pz, st, H] = cur(ctx, g, true)
 const dots = (data, n, w, h) => Dots({ data, columns: n, gap: 0.12, shape: "rounded", color: ACC, width: w, height: h });
 const badge = (k, x, y, D, ring) => ZStack({ width: D + 6, height: D + 6, offset: { x: x - D / 2 - 3, y: y - D / 2 - 3 } },
   ring ? Circle({ stroke: ACC, lineWidth: 2.5 }) : null, Text(String(k), { font: 13, weight: "bold", color: GROUND, width: D, height: D, background: INK, clip: "circle" }));
+const FONT = ["111101101101111", "010110010010111", "111001111100111", "111001111001111", "101101111001001", "111100111001111", "111100111101111", "111001010010010", "111101111101111", "111101111001111"];
+const pixels = (n, S, fill, link, digit, inv) => { const out = [];   // small: the whole board as 1 Dots, 6 marks a cell, numbers in a 3x5 font
+  for (let y = 0; y < n * 6; y++) for (let x = 0; x < n * 6; x++) { const cx = (x / 6) | 0, cy = (y / 6) | 0, sx = x % 6, sy = y % 6, i = cy * n + cx;
+    if (sx === 5 && sy === 5) out.push(null);
+    else if (sx === 5) out.push(cx < n - 1 && link(i, i + 1) ? Math.min(fill(i), fill(i + 1)) : null);
+    else if (sy === 5) out.push(cy < n - 1 && link(i, i + n) ? Math.min(fill(i), fill(i + n)) : null);
+    else { const d = digit(i), on = d && sx >= 1 && sx <= 3 && FONT[d][sy * 3 + sx - 1] === "1"; out.push(on ? (inv(i) ? 0 : 1) : d && inv(i) ? 1 : fill(i)); } }
+  return Dots({ data: out, columns: n * 6, gap: 0.1, shape: "square", color: ACC, width: S, height: S }); };
 const boardOf = (g, pz, st, h, w, bare) => {
   if (g === 1) { const ch = Math.min(h / R, w / C), act = new Set(cellsOf(st.p).map(([x, y]) => y * C + x)); let gp = st.p; while (fits(st.b, { ...gp, y: gp.y + 1 })) gp = { ...gp, y: gp.y + 1 };
     const ghost = new Set(cellsOf(gp).map(([x, y]) => y * C + x)), live = !st.over && fits(st.b, st.p);
     return dots(st.b.map((v, i) => (live && act.has(i) ? 1 : v === 8 ? 0.35 : v ? 0.6 : live && ghost.has(i) ? 0.2 : 0)), C, ch * C, ch * R); }
   const n = pz.n, S = Math.min(h, w), cs = S / n, D = Math.max(17, Math.min(26, cs * 0.62)), at = c => [(c % n + 0.5) * cs, (((c / n) | 0) + 0.5) * cs];
+  if (g === 0 && bare) { const pos = new Map(st.p.map((c, i) => [c, i])), head = st.p[st.p.length - 1];
+    return pixels(n, S, i => (i === head ? 0.6 : pos.has(i) ? 0.3 : 0), (a, b2) => pos.has(a) && pos.has(b2) && Math.abs(pos.get(a) - pos.get(b2)) === 1, i => pz.num[i] || 0, () => false); }
+  if (g === 2 && bare) { const own = Array(n * n).fill(-1); for (const j in st.pick) { const [x, y, w2, h2] = st.pick[j]; for (let yy = y; yy < y + h2; yy++) for (let xx = x; xx < x + w2; xx++) own[yy * n + xx] = +j; }
+    const clue = new Map(pz.clues.map((q, j) => [q.c, j]));
+    return pixels(n, S, i => (own[i] < 0 ? 0 : [0.25, 0.45][own[i] % 2]), (a, b2) => own[a] >= 0 && own[a] === own[b2], i => (clue.has(i) ? pz.clues[clue.get(i)].a : 0), i => clue.get(i) === st.sel); }
   if (g === 0) { const on = new Set(st.p), head = st.p[st.p.length - 1];
-    return ZStack({ align: "topLeading", width: S, height: S }, dots(Array.from({ length: n * n }, (_, i) => (bare && pz.num[i] ? 1 : i === head ? 0.6 : on.has(i) ? 0.28 : 0)), n, S, S),
+    return ZStack({ align: "topLeading", width: S, height: S }, dots(Array.from({ length: n * n }, (_, i) => (i === head ? 0.6 : on.has(i) ? 0.28 : 0)), n, S, S),
       st.p.length > 1 ? Path({ d: st.p.map((c, i) => [i ? "L" : "M", (c % n + 0.5) / n, (((c / n) | 0) + 0.5) / n]), width: S, height: S, stroke: ACC, lineWidth: Math.max(3, cs * 0.2), lineCap: "round" }) : null,
-      bare ? null : Object.keys(pz.num).map(c => badge(pz.num[c], ...at(+c), D))); }
+      Object.keys(pz.num).map(c => badge(pz.num[c], ...at(+c), D))); }
   const owner = Array(n * n).fill(-1); for (const j in st.pick) { const [x, y, w2, h2] = st.pick[j]; for (let yy = y; yy < y + h2; yy++) for (let xx = x; xx < x + w2; xx++) owner[yy * n + xx] = +j; }
-  return ZStack({ align: "topLeading", width: S, height: S }, dots(owner.map((o, i) => (o < 0 ? (bare && pz.clues.some(q => q.c === i) ? 1 : 0) : [0.3, 0.7, 0.5, 0.9][o % 4])), n, S, S),
-    Path({ d: Object.values(st.pick).flatMap(([x, y, w2, h2]) => [["M", x / n, y / n], ["L", (x + w2) / n, y / n], ["L", (x + w2) / n, (y + h2) / n], ["L", x / n, (y + h2) / n], ["Z"]]), width: S, height: S, stroke: GROUND, lineWidth: 3 }), bare ? null : pz.clues.map((q, j) => badge(q.a, ...at(q.c), D, j === st.sel)));
+  return ZStack({ align: "topLeading", width: S, height: S }, dots(owner.map((o, i) => (o < 0 ? 0 : [0.3, 0.7, 0.5, 0.9][o % 4])), n, S, S),
+    Path({ d: Object.values(st.pick).flatMap(([x, y, w2, h2]) => [["M", x / n, y / n], ["L", (x + w2) / n, y / n], ["L", (x + w2) / n, (y + h2) / n], ["L", x / n, (y + h2) / n], ["Z"]]), width: S, height: S, stroke: GROUND, lineWidth: 3 }), pz.clues.map((q, j) => badge(q.a, ...at(q.c), D, j === st.sel)));
 };
-const keysOf = (g, st, h) => { const k = (icon, label, action, args, hidden) => Button({ action, args, hidden }, Icon(icon, { label, font: 17, weight: "bold", color: INK, maxWidth: "infinity", height: h, background: KEYBG, cornerRadius: 10 }));
+const key = (icon, label, action, args, hidden, h) => Button({ action, args, hidden }, Icon(icon, { label, font: 17, weight: "bold", color: INK, maxWidth: "infinity", height: h, background: KEYBG, cornerRadius: 10 }));
+const keysOf = (g, st, h) => { const k = (icon, label, action, args, hidden) => key(icon, label, action, args, hidden, h);
   const arrows = [k("arrow-left", "Izquierda", "move", { d: "left" }), k("arrow-down", "Abajo", "move", { d: "down" }), k("arrow-right", "Derecha", "move", { d: "right" })], reset = k("arrow-counter-clockwise", "Reiniciar", "reset");
   return g === 0 ? [[k("arrow-bend-up-left", "Deshacer", "undo", undefined, st.p.length < 2), k("arrow-up", "Arriba", "move", { d: "up" }), reset], arrows]
     : g === 1 ? [[reset, k("arrow-clockwise", "Girar", "rot"), k("arrow-line-down", "Soltar", "drop")], arrows]
@@ -116,7 +130,7 @@ widget = {
   initialState: { g: {}, won: {}, ru: null, ca: null, pa: null },
   refreshMinutes: 240,
   timeline(ctx) { const H = hIdx(ctx.now); return Array.from({ length: 8 }, (_, i) => ({ at: (H + i + 1) * HOUR + 1000, state: {} })); },
-  leftOut: { small: ["move", "undo", "rot", "drop", "cycle", "erase", "sel"] },
+  leftOut: { small: ["undo"] },   // in small a step back onto the last cell undoes it
   actions: {
     tab(ctx, a) { ctx.state.g = { ...(ctx.state.g || {}), [ctx.family]: a.g }; },
     reset(ctx) { const g = tabOf(ctx), H = hIdx(ctx.now); ctx.state[KEYS[g]] = fresh(g, H, PUZ[g](H, level(ctx))); },
@@ -140,12 +154,19 @@ widget = {
     const prog = g === 0 ? st.p.length + " de " + pz.L + " casillas" : g === 1 ? Math.min(st.lines, pz.goal) + " de " + pz.goal + " líneas" : Object.keys(st.pick).length + " de " + pz.clues.length + " piezas";
     const tabs = (h, words) => HStack({ spacing: 6, maxWidth: "infinity" }, [0, 1, 2].map(i => { const on = i === g, look = { color: on ? GROUND : INK, maxWidth: "infinity", height: h, background: on ? INK : KEYBG, cornerRadius: 10, border: on ? { color: ACC, width: 2 } : undefined };
       return Button({ action: "tab", args: { g: i } }, words ? t(NAMES[i], 15, "semibold", { ...look, label: NAMES[i] + (on ? ", elegido" : "") }) : Icon(ICONS[i], { label: NAMES[i] + (on ? ", elegido" : ""), font: 17, weight: "bold", ...look })); }));
-    const sq = (icon, label, action, args) => Button({ action, args }, Icon(icon, { label, font: 17, weight: "bold", color: INK, width: 32, height: 32, background: KEYBG, cornerRadius: 10 }));
     const board = (h, w, bare) => ZStack({ width: w, height: h }, boardOf(g, pz, st, h, w, bare));
-    if (f === "small")
-      return VStack({ ...root, spacing: 6 }, t(NAMES[g] + (won ? " · resuelta" : " · nivel " + lv), 13, "semibold", { height: 16, minScale: 0.8, ...LEFT }),
-        HStack({ spacing: 8, maxWidth: "infinity", maxHeight: "infinity" }, board(Hh - 22, W - 40, true),
-          VStack({ spacing: 8, margin: { trailing: -4 } }, sq("caret-right", "Siguiente juego", "tab", { g: (g + 1) % 3 }), sq("arrow-counter-clockwise", "Reiniciar", "reset"))));
+    if (f === "small") { const B = Hh - 36, k = (icon, label, action, args, hidden) => key(icon, label, action, args, hidden, 32);
+      const swap = k(ICONS[g], NAMES[g] + ", cambiar de juego", "tab", { g: (g + 1) % 3 });
+      const side = end ? [k("arrow-up", "Arriba", "move", { d: "up" }, true), k("arrow-down", "Abajo", "move", { d: "down" }, true)]
+        : g === 0 ? [k("arrow-up", "Arriba", "move", { d: "up" }), k("arrow-down", "Abajo", "move", { d: "down" })]
+        : g === 1 ? [k("arrow-clockwise", "Girar", "rot"), k("arrow-line-down", "Soltar", "drop")]
+        : [k("selection", "Cambiar forma", "cycle"), k("eraser", "Quitar forma", "erase", undefined, !st.pick[st.sel])];
+      const low = end ? [Button({ action: "reset" }, t("Repetir", 15, "semibold", { maxWidth: "infinity", height: 32, background: KEYBG, cornerRadius: 10, label: (won ? "Resuelta. " : "Sin espacio. ") + "Repetir" }))]
+        : g === 2 ? [k("caret-left", "Número anterior", "sel", { d: -1 }), k("caret-right", "Número siguiente", "sel", { d: 1 })]
+        : [k("arrow-left", "Izquierda", "move", { d: "left" }), k("arrow-right", "Derecha", "move", { d: "right" })];
+      return HStack({ ...root, align: "top", spacing: 8 },
+        VStack({ spacing: 8, width: B + 4, margin: { leading: -4, bottom: -4 } }, ZStack({ width: B + 4, height: B, padding: { leading: 4 } }, board(B, B, true)), HStack({ spacing: 8, maxWidth: "infinity", height: 32 }, low)),
+        VStack({ spacing: (Hh + 8 - 96) / 2, width: 32, margin: { vertical: -4, trailing: -4 } }, swap, side)); }
     if (f === "medium")
       return HStack({ ...root, spacing: 12 }, board(Hh, Hh),
         VStack({ spacing: 4, ...FULL, margin: { vertical: -4, trailing: -4 } }, tabs(32, false), second(end ? "Nueva a las " + next : "Nivel " + lv + " · " + prog, 13, { height: 16, minScale: 0.8, ...LEFT }), padOf(g, st, 32, end, won)));
