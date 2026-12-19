@@ -23,7 +23,9 @@ const route=async c=>c.route(SBU+'/rest/v1/rpc/*',async r=>{const fn=r.request()
  const cp=await b.newContext({...devices['iPhone 13'],timezoneId:'America/Santiago'});await route(cp);const p=await cp.newPage();p.on('pageerror',e=>errs.push(e.message));
  await p.goto(`${B}?puesto=${bId}&t=${bT}&u=${encodeURIComponent(SBU)}&k=anon`);await p.waitForTimeout(2000);await p.fill('#puPersona','FELIPE');await p.dispatchEvent('#puPersona','change');await p.waitForTimeout(400);
  await p.tap('#puMenu [data-pk="pt"]');await p.waitForTimeout(1500);await p.selectOption('#ptPrevDia',{index:2});await p.waitForTimeout(1200);
- check(await p.isVisible('#ptAddBox'),'Celular: aparece "＋ Agregar un pallet que faltó ese día"');
+ check(await p.isVisible('#ptAddBox')&&await p.$eval('#ptAddBox',e=>e.open)&&await p.isVisible('#ptAddCod')&&/Registrar un pallet del/.test(await p.textContent('#ptAddSum')),'Celular: al elegir un día anterior, el cuadro para registrar en ese día aparece abierto y con la fecha');
+ await p.selectOption('#ptPrevDia',{index:1});await p.waitForTimeout(1200);check(await p.isHidden('#ptAddBox'),'Con «Hoy» no aparece (se registra arriba)');
+ await p.selectOption('#ptPrevDia',{index:2});await p.waitForTimeout(1200);
  await p.evaluate(()=>document.querySelector('#ptAddBox').open=true);await p.fill('#ptAddCod','221673');await p.waitForTimeout(200);
  check(/Hex Gal 3\/4/.test(await p.textContent('#ptAddInfo'))&&/rollos/.test(await p.textContent('#ptAddInfo')),'Celular: reconoce el producto y pide la cantidad en rollos');
  await p.fill('#ptAddQty','25');await p.fill('#ptAddHora','15:30');await p.tap('#ptAddOk');await p.waitForTimeout(2000);
