@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Juegos de la hora</title>
+<meta name="claude:search" content="Tres juegos de lógica con una partida nueva cada hora: Ruta (un camino que pasa por todas las casillas y por los números en orden), Bloques (piezas que caen y se completan líneas) y Parcelas (dividir la cuadrícula en rectángulos según sus números). La dificultad sube con la hora del día y ninguna partida se repite. Tarjeta blanca con acento índigo, se juega con el dedo, el ratón o el teclado.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;800;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef0f7,#0f1116);--card:light-dark(#fff,#16181d);--ink:light-dark(#111827,#eef0f3);--gray:light-dark(#5b6170,#a3a9b6);--line:light-dark(#e2e5ee,#2e323d);--empty:light-dark(#eceef4,#22252d);--acc:light-dark(#4f46e5,#8b8cf8);--acc2:light-dark(#c7c4fb,#3a3878);--on:light-dark(#fff,#16181d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,ui-rounded,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:980px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px 16px;margin-bottom:16px}
+h1{font-size:clamp(32px,6vw,46px);line-height:1.05;margin:0;font-weight:900;letter-spacing:-.01em}
+#clock{color:var(--gray);font-weight:600;margin:0}
+#clock b{color:var(--ink);font-variant-numeric:tabular-nums}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:16px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:14px;min-height:44px}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+nav button{background:var(--card);font-weight:800;font-size:17px;padding:10px;border:2px solid transparent}
+nav button[aria-selected=true]{background:var(--ink);color:var(--card);border-color:var(--acc)}
+nav small{display:block;font-weight:600;font-size:13px;opacity:.75}
+main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;background:var(--card);border-radius:24px;padding:20px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);padding:14px}.pad{order:-1}.how{font-size:14px}}
+#stage{display:grid;place-items:center;position:relative;touch-action:none;user-select:none;-webkit-user-select:none}
+.board{position:relative;width:min(100%,520px,calc(100svh - 230px));display:grid;gap:4px}
+.cell{aspect-ratio:1;border-radius:22%;background:var(--empty);position:relative;display:grid;place-items:center}
+.cell.on{background:var(--acc2)}.cell.head{background:var(--acc)}
+.num{position:absolute;inset:14%;border-radius:50%;background:var(--ink);color:var(--card);display:grid;place-items:center;font-weight:900;font-size:clamp(13px,3.6vw,22px);z-index:2;pointer-events:none}
+.board svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;overflow:visible}
+.pc{border:3px solid var(--card);border-radius:10px}
+.blk{aspect-ratio:1;border-radius:18%;background:var(--empty)}
+.ghost{outline:2px dashed var(--acc);outline-offset:-3px;background:transparent}
+.reg{position:absolute;border-radius:10px;border:3px solid var(--card);pointer-events:none}
+.pre{position:absolute;border-radius:10px;border:3px dashed var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent);pointer-events:none;z-index:3}
+.pre.bad{border-color:#e03131;background:color-mix(in srgb,#e03131 14%,transparent)}
+aside{display:flex;flex-direction:column;gap:14px}
+aside h2{font-size:28px;line-height:1.1;margin:0;font-weight:900}
+.meta{color:var(--gray);margin:2px 0 0;font-weight:600}
+.prog{height:10px;border-radius:99px;background:var(--empty);overflow:hidden}.prog i{display:block;height:100%;background:var(--acc);border-radius:99px;transition:width .2s}
+.how{margin:0;color:var(--gray);font-size:15px}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pad button{background:var(--line);font-weight:800;font-size:20px}
+.pad button.wide{grid-column:span 3;font-size:16px}
+.pad button:disabled{opacity:.35;cursor:default}
+.done{position:absolute;inset:0;display:none;place-items:center;z-index:5}
+.done.show{display:grid}
+.done div{background:var(--card);border-radius:20px;padding:20px 24px;text-align:center;box-shadow:0 10px 40px #0003;max-width:280px}
+.done strong{display:block;font-size:28px;font-weight:900;line-height:1.1}
+.done p{margin:6px 0 14px;color:var(--gray)}
+.done button{background:var(--ink);color:var(--card);font-weight:800;padding:0 22px}
+#hist{margin-top:16px;background:var(--card);border-radius:24px;padding:16px 20px}
+#hist h3{margin:0 0 10px;font-size:17px}
+.row{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;align-items:center;margin:6px 0;font-size:13px;color:var(--gray);font-weight:700}
+.hours{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px}
+.hours i{aspect-ratio:1;border-radius:50%;background:var(--empty)}.hours i.w{background:var(--acc)}.hours i.now{outline:2px solid var(--ink);outline-offset:1px}
+.note{font-size:13px;color:var(--gray);margin:10px 0 0}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>Juegos de la hora</h1><p id="clock">Partida nueva en <b id="left">--:--</b></p></header>
+<nav id="tabs" role="tablist"></nav>
+<main>
+  <section id="stage"><div id="board" class="board"></div><div id="done" class="done"><div><strong id="doneT">¡Resuelta!</strong><p id="doneP"></p><button id="again">Jugar otra vez</button></div></div></section>
+  <aside>
+    <div><h2 id="name">Ruta</h2><p class="meta" id="lvl"></p></div>
+    <div><p class="meta" id="progT" style="margin:0 0 6px"></p><div class="prog"><i id="progB"></i></div></div>
+    <p class="how" id="how"></p>
+    <div class="pad" id="pad"></div>
+  </aside>
+</main>
+<section id="hist"><h3>Resueltas hoy</h3><div id="rows"></div><p class="note">Nivel 1 a las 00:00 y nivel 24 a las 23:00. Cada hora trae tableros nuevos que no se repiten.</p></section>
+</div>
+<script>
+{
+const HOUR = 3600000, NAMES = ["Ruta", "Bloques", "Parcelas"], KEYS = ["ru", "ca", "pa"];
+const HOW = ["Arrastra o toca casillas vecinas para trazar un camino que pase por todas las casillas y por los números en orden (1, 2, 3…). Toca una casilla del camino para volver a ella.",
+  "Completa las líneas que pide el nivel. Teclado: ← → mueven, ↑ gira, ↓ baja, espacio suelta. En el tablero: toca para girar, desliza para mover y desliza hacia abajo para soltar.",
+  "Divide la cuadrícula en rectángulos. Cada uno lleva un solo número y ocupa tantas casillas como ese número. Arrastra de una esquina a otra para dibujar uno, y toca un rectángulo para quitarlo."];
+const PAL = ["#74c0fc", "#ffd43b", "#8ce99a", "#ffa8a8", "#b197fc", "#ffc078", "#63e6be", "#f783ac"];
+const PC = ["#22b8cf", "#f59f00", "#9c36b5", "#37b24d", "#f03e3e", "#4c6ef5", "#f76707", "#868e96"];
+const $ = i => document.getElementById(i);
+const rng = seed => { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let x = Math.imul(a ^ (a >>> 15), 1 | a); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; };
+const pick = (r, n) => Math.floor(r() * n);
+const MEMO = new Map(), memo = (k, f) => { if (!MEMO.has(k)) MEMO.set(k, f()); return MEMO.get(k); };
+const hNow = () => Math.floor(Date.now() / HOUR);
+const level = () => new Date().getHours() + 1;
+
+// Ruta
+const rutaOf = (H, lv) => memo("r" + H + "-" + lv, () => {
+  const n = lv <= 6 ? 4 : lv <= 14 ? 5 : 6, L = n * n, r = rng(H * 7 + 101);
+  let p = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) p.push(y * n + (y % 2 ? n - 1 - x : x));
+  for (let k = 0; k < L * 30; k++) {
+    if (r() < 0.5) p.reverse();
+    const e = p[L - 1], nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [e % n + dx, ((e / n) | 0) + dy]).filter(([x, y]) => x >= 0 && y >= 0 && x < n && y < n);
+    const [cx, cy] = nb[pick(r, nb.length)], i = p.indexOf(cy * n + cx);
+    if (i !== L - 2) p = p.slice(0, i + 1).concat(p.slice(i + 1).reverse());
+  }
+  const K = Math.min(9, Math.max(4, Math.round(L * (0.42 - lv * 0.012)))), idx = new Set([0, L - 1]);
+  while (idx.size < K) idx.add(1 + pick(r, L - 2));
+  const num = {}; [...idx].sort((a, b) => a - b).forEach((i, k) => { num[p[i]] = k + 1; });
+  return { n, L, K, start: p[0], num };
+});
+const adj = (n, a, b) => Math.abs(a % n - b % n) + Math.abs(((a / n) | 0) - ((b / n) | 0)) === 1;
+
+// Bloques (real time here)
+const C = 10, R = 18;
+const SH = [[[0, 1], [1, 1], [2, 1], [3, 1]], [[0, 0], [1, 0], [0, 1], [1, 1]], [[1, 0], [0, 1], [1, 1], [2, 1]], [[1, 0], [2, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1], [2, 1]], [[0, 0], [0, 1], [1, 1], [2, 1]], [[2, 0], [0, 1], [1, 1], [2, 1]]];
+const shape = (k, r) => { let c = SH[k]; for (let i = 0; i < r % 4; i++) c = c.map(([x, y]) => [-y, x]); const mx = Math.min(...c.map(q => q[0])), my = Math.min(...c.map(q => q[1])); return c.map(([x, y]) => [x - mx, y - my]); };
+const cellsOf = p => shape(p.k, p.r).map(([x, y]) => [x + p.x, y + p.y]);
+const fits = (b, p) => cellsOf(p).every(([x, y]) => x >= 0 && x < C && y >= 0 && y < R && !b[y * C + x]);
+const pieceAt = (H, i) => { const bag = Math.floor(i / 7), r = rng(H * 7 + 202 + bag * 7919), o = [0, 1, 2, 3, 4, 5, 6]; for (let j = 6; j > 0; j--) { const k = pick(r, j + 1); [o[j], o[k]] = [o[k], o[j]]; } return o[i % 7]; };
+const spawn = (H, i) => ({ k: pieceAt(H, i), r: 0, x: 3, y: 0 });
+const caidaOf = (H, lv) => memo("c" + H + "-" + lv, () => { const r = rng(H * 7 + 203), G = Math.floor(lv / 3), b = Array(C * R).fill(0);
+  for (let y = R - G; y < R; y++) { const holes = new Set([pick(r, C), pick(r, C)]); for (let x = 0; x < C; x++) if (!holes.has(x)) b[y * C + x] = 8; }
+  return { goal: 3 + Math.floor(lv / 4), b0: b, speed: Math.max(140, 820 - lv * 28) }; });
+
+// Parcelas
+const parcelasOf = (H, lv) => memo("p" + H + "-" + lv, () => { const n = lv <= 8 ? 5 : lv <= 16 ? 6 : 7, maxA = lv <= 4 ? 4 : lv <= 12 ? 6 : 9, r = rng(H * 7 + 303), rects = [];
+  const split = (x, y, w, h) => { const cuts = []; for (let c = 1; c < w; c++) if (c * h >= 2 && (w - c) * h >= 2) cuts.push([0, c]); for (let c = 1; c < h; c++) if (c * w >= 2 && (h - c) * w >= 2) cuts.push([1, c]);
+    if (!cuts.length || (w * h <= maxA && (w * h <= 2 || r() < 0.4))) return void rects.push([x, y, w, h]);
+    const [o, c] = cuts[pick(r, cuts.length)]; if (o) { split(x, y, w, c); split(x, y + c, w, h - c); } else { split(x, y, c, h); split(x + c, y, w - c, h); } };
+  split(0, 0, n, n);
+  return { n, clues: rects.map(([x, y, w, h]) => ({ c: (y + pick(r, h)) * n + x + pick(r, w), a: w * h })).sort((a, b) => a.c - b.c) }; });
+const inR = (x, y, [rx, ry, rw, rh]) => x >= rx && y >= ry && x < rx + rw && y < ry + rh;
+const overlap = (A, B) => A[0] < B[0] + B[2] && B[0] < A[0] + A[2] && A[1] < B[1] + B[3] && B[1] < A[1] + A[3];
+
+// State
+const PUZ = [rutaOf, caidaOf, parcelasOf];
+const fresh = (g, H, pz) => (g === 0 ? { h: H, p: [pz.start] } : g === 1 ? { h: H, b: pz.b0.slice(), p: spawn(H, 0), i: 0, lines: 0, over: 0 } : { h: H, pick: {} });
+let S = { tab: 0, won: {}, t0: {}, ru: null, ca: null, pa: null };
+const save = () => { try { localStorage.setItem("juegos-hora-v1", JSON.stringify(S)); } catch (e) {} };
+const cur = g => { const H = hNow(), pz = PUZ[g](H, level()); if (!S[KEYS[g]] || S[KEYS[g]].h !== H) { S[KEYS[g]] = fresh(g, H, pz); S.t0[KEYS[g]] = 0; } return [pz, S[KEYS[g]], H]; };
+const isWon = (g, pz, st) => (g === 0 ? st.p.length === pz.L && pz.num[st.p[st.p.length - 1]] === pz.K : g === 1 ? st.lines >= pz.goal : Object.values(st.pick).reduce((s, q) => s + q[2] * q[3], 0) === pz.n * pz.n);
+const started = g => { if (!S.t0[KEYS[g]]) S.t0[KEYS[g]] = Date.now(); };
+const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const checkWin = g => { const [pz, st, H] = cur(g); if (isWon(g, pz, st)) { const w = S.won[KEYS[g]] = (S.won[KEYS[g]] || []).filter(h => h > H - 48); if (!w.includes(H)) { w.push(H); st.time = Date.now() - (S.t0[KEYS[g]] || Date.now()); } } };
+
+// Ruta play
+const rutaTap = c => { const [pz, st] = cur(0); if (isWon(0, pz, st)) return; const p = st.p, head = p[p.length - 1];
+  if (c === head) return; const at = p.indexOf(c);
+  if (at >= 0) { p.length = at + 1; return draw(); }
+  if (!adj(pz.n, head, c)) return;
+  const want = p.filter(q => pz.num[q]).length + 1;
+  if (pz.num[c] && pz.num[c] !== want) return;
+  started(0); p.push(c); checkWin(0); draw(); };
+const rutaDir = (dx, dy) => { const [pz, st] = cur(0), n = pz.n, h = st.p[st.p.length - 1], x = h % n + dx, y = ((h / n) | 0) + dy; if (x < 0 || y < 0 || x >= n || y >= n) return; const c = y * n + x; if (c === st.p[st.p.length - 2]) { st.p.pop(); return draw(); } rutaTap(c); };
+
+// Bloques play
+let timer = 0;
+const lock = (H, st) => { for (const [x, y] of cellsOf(st.p)) if (y >= 0) st.b[y * C + x] = st.p.k + 1;
+  const rows = []; for (let y = 0; y < R; y++) { const row = st.b.slice(y * C, (y + 1) * C); if (row.every(v => v)) st.lines++; else rows.push(row); }
+  st.b = Array(C * (R - rows.length)).fill(0).concat(...rows);
+  st.i++; st.p = spawn(H, st.i); if (!fits(st.b, st.p)) st.over = 1; };
+const bl = act => { const [pz, st, H] = cur(1); if (st.over || isWon(1, pz, st)) return; started(1);
+  const tryP = q => { if (fits(st.b, q)) { st.p = q; return true; } return false; };
+  if (act === "l") tryP({ ...st.p, x: st.p.x - 1 });
+  if (act === "r") tryP({ ...st.p, x: st.p.x + 1 });
+  if (act === "rot") for (const dx of [0, -1, 1, -2, 2]) if (tryP({ ...st.p, r: (st.p.r + 1) % 4, x: st.p.x + dx })) break;
+  if (act === "d" && !tryP({ ...st.p, y: st.p.y + 1 })) lock(H, st);
+  if (act === "drop") { while (tryP({ ...st.p, y: st.p.y + 1 })); lock(H, st); }
+  checkWin(1); draw(); };
+const runTimer = () => { clearInterval(timer); if (S.tab !== 1) return; const [pz, st] = cur(1); if (st.over || isWon(1, pz, st) || !S.t0.ca) return; timer = setInterval(() => { if (!document.hidden) bl("d"); }, pz.speed); };
+
+// Parcelas play
+let drag = null;
+const paPlace = (a, b) => { const [pz, st] = cur(2), n = pz.n, ax = a % n, ay = (a / n) | 0, bx = b % n, by = (b / n) | 0;
+  const rc = [Math.min(ax, bx), Math.min(ay, by), Math.abs(ax - bx) + 1, Math.abs(ay - by) + 1];
+  const inside = pz.clues.map((q, j) => (inR(q.c % n, (q.c / n) | 0, rc) ? j : -1)).filter(j => j >= 0);
+  return { rc, ok: inside.length === 1 && pz.clues[inside[0]].a === rc[2] * rc[3], j: inside[0] }; };
+const paEnd = (a, b) => { const [pz, st] = cur(2), n = pz.n; if (isWon(2, pz, st)) return;
+  if (a === b) { const k = Object.keys(st.pick).find(j => inR(a % n, (a / n) | 0, st.pick[j])); if (k !== undefined) { delete st.pick[k]; return draw(); } }
+  const t = paPlace(a, b); if (!t.ok) return draw();
+  started(2); for (const k of Object.keys(st.pick)) if (+k === t.j || overlap(st.pick[k], t.rc)) delete st.pick[k];
+  st.pick[t.j] = t.rc; checkWin(2); draw(); };
+
+// Drawing
+const board = $("board");
+const draw = () => { const g = S.tab, [pz, st, H] = cur(g), won = isWon(g, pz, st), over = g === 1 && st.over, lv = level();
+  $("tabs").innerHTML = NAMES.map((nm, i) => `<button role="tab" aria-selected="${i === g}" data-t="${i}">${nm}<small>${(S.won[KEYS[i]] || []).includes(H) ? "Resuelta" : "Nivel " + lv}</small></button>`).join("");
+  $("name").textContent = NAMES[g]; $("lvl").textContent = "Nivel " + lv + " de 24"; $("how").textContent = HOW[g];
+  let done = 0, total = 1, unit = "";
+  if (g === 0) { const n = pz.n, on = new Set(st.p), head = st.p[st.p.length - 1]; done = st.p.length; total = pz.L; unit = "casillas";
+    board.style.gridTemplateColumns = `repeat(${n},minmax(0,1fr))`; board.style.aspectRatio = "1";
+    board.innerHTML = Array.from({ length: n * n }, (_, i) => `<div class="cell${i === head ? " head" : on.has(i) ? " on" : ""}" data-c="${i}">${pz.num[i] ? `<span class="num">${pz.num[i]}</span>` : ""}</div>`).join("") +
+      `<svg viewBox="0 0 ${n} ${n}" preserveAspectRatio="none"><polyline points="${st.p.map(c => (c % n + 0.5) + "," + (((c / n) | 0) + 0.5)).join(" ")}" fill="none" stroke="var(--acc)" stroke-width=".22" stroke-linecap="round" stroke-linejoin="round"/></svg>`; }
+  if (g === 1) { done = Math.min(st.lines, pz.goal); total = pz.goal; unit = "líneas";
+    const act = new Set(over ? [] : cellsOf(st.p).map(([x, y]) => y * C + x)); let gp = st.p; while (!over && fits(st.b, { ...gp, y: gp.y + 1 })) gp = { ...gp, y: gp.y + 1 };
+    const ghost = new Set(over ? [] : cellsOf(gp).map(([x, y]) => y * C + x));
+    board.style.gridTemplateColumns = `repeat(${C},minmax(0,1fr))`; board.style.aspectRatio = C + "/" + R; board.style.gap = "3px";
+    board.style.width = `min(100%, 340px, calc((100svh - 400px) * ${C / R}))`;
+    board.innerHTML = st.b.map((v, i) => `<div class="blk${!act.has(i) && !v && ghost.has(i) ? " ghost" : ""}" style="${act.has(i) ? "background:" + PC[st.p.k] : v ? "background:" + PC[v - 1] : ""}"></div>`).join(""); }
+  else { board.style.width = ""; board.style.gap = ""; }
+  if (g === 2) { const n = pz.n, cs = 100 / n; done = Object.keys(st.pick).length; total = pz.clues.length; unit = "rectángulos";
+    board.style.gridTemplateColumns = `repeat(${n},minmax(0,1fr))`; board.style.aspectRatio = "1"; board.style.gap = "0px";
+    const pv = drag ? paPlace(drag.a, drag.b) : null;
+    board.innerHTML = Array.from({ length: n * n }, (_, i) => `<div class="cell pc" data-c="${i}"></div>`).join("") +
+      Object.entries(st.pick).map(([j, [x, y, w, h]]) => `<div class="reg" style="left:${x * cs}%;top:${y * cs}%;width:${w * cs}%;height:${h * cs}%;background:${PAL[j % PAL.length]}"></div>`).join("") +
+      (pv ? `<div class="pre${pv.ok ? "" : " bad"}" style="left:${pv.rc[0] * cs}%;top:${pv.rc[1] * cs}%;width:${pv.rc[2] * cs}%;height:${pv.rc[3] * cs}%"></div>` : "") +
+      pz.clues.map(q => `<span class="num" style="inset:auto;left:${(q.c % n) * cs + cs * 0.18}%;top:${((q.c / n) | 0) * cs + cs * 0.18}%;width:${cs * 0.64}%;height:${cs * 0.64}%">${q.a}</span>`).join(""); }
+  $("progT").textContent = done + " de " + total + " " + unit; $("progB").style.width = (100 * done / total) + "%";
+  const pads = [
+    [["↶", "Deshacer", () => { if (st.p.length > 1) { st.p.pop(); draw(); } }, st.p && st.p.length < 2], ["↑", "Arriba", () => rutaDir(0, -1)], ["↺", "Reiniciar", () => reset(0)], ["←", "Izquierda", () => rutaDir(-1, 0)], ["↓", "Abajo", () => rutaDir(0, 1)], ["→", "Derecha", () => rutaDir(1, 0)]],
+    [["←", "Izquierda", () => bl("l")], ["↻", "Girar", () => bl("rot")], ["→", "Derecha", () => bl("r")], ["↓", "Bajar", () => bl("d")], ["⤓", "Soltar", () => bl("drop")], ["↺", "Reiniciar", () => reset(1)]],
+    [["Borrar todo", "Borrar todo", () => reset(2), false, true]]][g];
+  $("pad").innerHTML = pads.map((b, i) => `<button data-p="${i}" aria-label="${b[1]}" ${b[3] ? "disabled" : ""} class="${b[4] ? "wide" : ""}">${b[0]}</button>`).join("");
+  $("pad").onclick = e => { const b = e.target.closest("[data-p]"); if (b) pads[+b.dataset.p][2](); };
+  $("done").classList.toggle("show", won || over);
+  $("doneT").textContent = won ? "¡Resuelta!" : "Sin espacio";
+  $("doneP").textContent = won ? (st.time ? "En " + mmss(st.time) + ". " : "") + "La próxima llega a las " + new Date((H + 1) * HOUR).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" }) + "." : "Las piezas llegaron arriba. Inténtalo otra vez.";
+  const today = H - new Date().getHours();
+  $("rows").innerHTML = NAMES.map((nm, i) => `<div class="row"><span>${nm}</span><div class="hours">${Array.from({ length: 24 }, (_, k) => `<i class="${(S.won[KEYS[i]] || []).includes(today + k) ? "w" : ""}${k === new Date().getHours() ? " now" : ""}" title="${k}:00"></i>`).join("")}</div></div>`).join("");
+  runTimer(); save(); };
+const reset = g => { const H = hNow(); S[KEYS[g]] = fresh(g, H, PUZ[g](H, level())); S.t0[KEYS[g]] = 0; draw(); };
+
+// Input
+$("tabs").onclick = e => { const b = e.target.closest("[data-t]"); if (b) { S.tab = +b.dataset.t; drag = null; draw(); } };
+$("again").onclick = () => reset(S.tab);
+const cellAt = e => { const el = document.elementFromPoint(e.clientX, e.clientY); const c = el && el.closest("[data-c]"); return c && board.contains(c) ? +c.dataset.c : null; };
+let sw = null;
+board.addEventListener("pointerdown", e => { e.preventDefault(); const c = cellAt(e);
+  if (S.tab === 0 && c !== null) rutaTap(c);
+  if (S.tab === 1) sw = { x: e.clientX, y: e.clientY, moved: 0 };
+  if (S.tab === 2 && c !== null) { drag = { a: c, b: c }; draw(); } });
+addEventListener("pointermove", e => { if (e.buttons === 0 && e.pointerType === "mouse") return;
+  if (S.tab === 0 && e.buttons) { const c = cellAt(e); if (c !== null) rutaTap(c); }
+  if (S.tab === 1 && sw) { const cw = board.clientWidth / C, dx = e.clientX - sw.x; if (Math.abs(dx) > cw) { bl(dx > 0 ? "r" : "l"); sw.x = e.clientX; sw.moved = 1; } if (e.clientY - sw.y > 80 && !sw.moved) { bl("drop"); sw = null; } }
+  if (S.tab === 2 && drag) { const c = cellAt(e); if (c !== null && c !== drag.b) { drag.b = c; draw(); } } });
+addEventListener("pointerup", () => { if (S.tab === 1 && sw && !sw.moved) bl("rot"); sw = null; if (S.tab === 2 && drag) { const d = drag; drag = null; paEnd(d.a, d.b); } });
+addEventListener("keydown", e => { const k = e.key, m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (S.tab === 0 && m[k]) { e.preventDefault(); rutaDir(...m[k]); }
+  if (S.tab === 0 && (k === "Backspace" || k === "z")) { const [, st] = cur(0); if (st.p.length > 1) { st.p.pop(); draw(); } }
+  if (S.tab === 1) { const a = { ArrowLeft: "l", ArrowRight: "r", ArrowUp: "rot", ArrowDown: "d", " ": "drop" }[k]; if (a) { e.preventDefault(); bl(a); } } });
+
+// Clock: a new board each hour
+let lastH = hNow();
+setInterval(() => { const ms = (hNow() + 1) * HOUR - Date.now(); $("left").textContent = mmss(ms); if (hNow() !== lastH) { lastH = hNow(); draw(); } }, 1000);
+$("left").textContent = mmss((hNow() + 1) * HOUR - Date.now());
+
+const start = d => { try { const raw = d && d.S ? d.S : JSON.parse(localStorage.getItem("juegos-hora-v1") || "null"); if (raw) S = { ...S, ...raw }; } catch (e) {} draw(); };
+window.claude?.hot?.snapshot?.(() => ({ S }));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
