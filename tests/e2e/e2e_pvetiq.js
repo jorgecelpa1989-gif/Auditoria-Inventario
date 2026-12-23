@@ -45,5 +45,14 @@ const route=async c=>c.route(SBU+'/rest/v1/rpc/*',async r=>{const fn=r.request()
  check(over.every(x=>!x),'Todo cabe en 10×15 (nada cortado)');
  await l.emulateMedia({media:'print'});const pdf=await l.pdf({width:'100mm',height:'150mm',printBackground:true});
  const pages=(pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g)||[]).length;check(pages===2,'PDF: 2 etiquetas = 2 páginas 10×15 → '+pages);
+ // permiso de supervisor «Imprimir etiquetas de recepción» (prov_etiquetas)
+ const sup=async(perms)=>{const g=JSON.parse(rpc('cb_sup_guardar',{p_clave:ADMIN,p_id:'',p_nombre:'S '+perms.join(),p_permisos:perms,p_activo:true}).body),sid=g.id||g,tk='tok-'+sid+'-xxxxxxxxxxxxxxxx';rpc('cb_sup_link',{p_clave:ADMIN,p_id:sid,p_token:tk});
+   const cx=await b.newContext({viewport:{width:1366,height:900}});await route(cx);const q=await cx.newPage();q.on('pageerror',e=>errs.push('sup: '+e.message));
+   await q.goto(`${B}?sup=${encodeURIComponent(sid)}&t=${encodeURIComponent(tk)}&u=${encodeURIComponent(SBU)}&k=anon`);await q.waitForTimeout(3000);
+   await q.evaluate(()=>{const x=[...document.querySelectorAll('nav.tabs button')].find(y=>y.dataset.v==='prov');x&&x.click()});await q.waitForTimeout(2000);
+   await q.evaluate(i=>{pvSel=i;pvRender()},id);await q.waitForTimeout(400);const v=await q.isVisible('#pvEtqTog');await cx.close();return [v,sql(`select array_to_string(permisos,',') from cb_sup where id='${sid}'`)]};
+ const [v1]=await sup(['prov_ver']),[v2,p2]=await sup(['prov_etiquetas']);
+ check(!v1,'Supervisor solo «ver recepciones»: NO ve «🏷 Etiquetas»');
+ check(v2&&p2.split(',').sort().join()==='prov_etiquetas,prov_ver','Supervisor con «Imprimir etiquetas de recepción»: ve el botón (y se le agrega «ver») → '+p2);
  check(errs.length===0,'Sin errores JS '+errs.join(' | '));
  await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();
