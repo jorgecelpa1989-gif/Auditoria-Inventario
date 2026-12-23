@@ -25,7 +25,7 @@ const B='http://localhost:8811/index.html',SBU='https://test.supabase.co',ADMIN=
  check(pos[0]>0&&pos[1]>pos[0],'Pendientes primero; la inspeccionada (CAIU9182635) va en «Inspeccionados»');
  await m.fill('#qcQ','0872');await m.waitForTimeout(300);
  check((await m.$$('#qcHome [data-qc]')).length===1&&/TCNU4410872/.test(await m.textContent('#qcHome'))&&await m.evaluate(()=>document.activeElement.id==='qcQ'),'Buscar por los últimos dígitos deja solo ese contenedor, sin perder el cursor');
- await m.evaluate(()=>qcHome());check(await m.evaluate(()=>document.activeElement.id==='qcQ'&&$('#qcQ').value==='0872'),'El refresco automático no borra la búsqueda ni quita el cursor');
+ const el1=await m.evaluate(()=>{window.__q=$('#qcQ');qcHome();return window.__q===$('#qcQ')});check(el1&&await m.evaluate(()=>document.activeElement.id==='qcQ'&&$('#qcQ').value==='0872'),'El refresco automático no vuelve a crear el buscador (no cierra el teclado) ni borra la búsqueda');
  await m.click('#qcHome [data-qc]');await m.waitForTimeout(1200);check(/TCNU4410872/.test(await m.textContent('#qcWork'))&&/Ref\. 32-26/.test(await m.textContent('#qcWork')),'Al abrirlo, el contenedor sale arriba en grande');
  check(errs.length===0,'Sin errores JS '+errs.join(' | '));
  await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();

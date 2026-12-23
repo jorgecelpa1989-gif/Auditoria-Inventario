@@ -8915,15 +8915,16 @@ const qcTit=d=>d.contenedor?String(d.contenedor).toUpperCase():d.guia?"Guía "+d
 function qcFila(d){const [t,c]=qcEstado(d),n=qcCodigos(d).length;
   return `<button class="dvRow" data-qc="${esc(d.id)}"><span class="dd"><b style="font:800 21px var(--mono);letter-spacing:.5px">${d.contenedor?"📦 ":""}${esc(qcTit(d))}</b><span style="display:block">${esc(d.proveedor||"Proveedor sin nombre")}${d.referencia&&d.contenedor?" · Ref. "+esc(d.referencia):""}</span><span class="small" style="display:block">${fechaCL(d.fecha)} · ${d.recibido?"recibida":"en recepción"} · ${fmt(n)} código${n===1?"":"s"}</span></span><span class="pill ${c}">${t}</span></button>`}
 function qcHome(){$("#qcWork").hidden=true;$("#qcHome").hidden=false;
-  const a0=document.activeElement,foc=a0&&a0.id==="qcQ",pos=foc?a0.selectionStart:0;   // el refresco cada 20 s no le quita el cursor al buscador
-  const q=deacc(qcQ).replace(/\s+/g,""),L=qcList.filter(d=>!q||deacc([d.contenedor,d.referencia,d.proveedor,d.guia].join(" ")).replace(/\s+/g,"").includes(q));
+  // el buscador se crea una sola vez: el refresco de cada 20 s solo redibuja la lista (no cierra el teclado)
+  if(!$("#qcQ")){$("#qcHome").innerHTML=`<div class="card contarCard"><h2 style="margin:0">Contenedores por inspeccionar</h2>
+    <input id="qcQ" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="🔎 Buscar contenedor (últimos dígitos)" style="width:100%;margin-top:8px">
+    <div id="qcLst"></div></div>`;const i=$("#qcQ");i.value=qcQ;i.oninput=()=>{qcQ=i.value;qcLst()}}
+  qcLst()}
+function qcLst(){const q=deacc(qcQ).replace(/\s+/g,""),L=qcList.filter(d=>!q||deacc([d.contenedor,d.referencia,d.proveedor,d.guia].join(" ")).replace(/\s+/g,"").includes(q));
   const hecha=d=>(d.calidad||{}).estado==="terminada",pend=L.filter(d=>!hecha(d)),ok=L.filter(hecha);
-  $("#qcHome").innerHTML=`<div class="card contarCard"><h2 style="margin:0">Contenedores por inspeccionar</h2>
-    <input id="qcQ" value="${esc(qcQ)}" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="🔎 Buscar contenedor (últimos dígitos)" style="width:100%;margin-top:8px">
-    ${pend.length?pend.map(qcFila).join(""):`<p class="muted" style="margin:6px 0 0">${q?"Ningún contenedor pendiente con esa búsqueda.":"No hay contenedores por inspeccionar."}</p>`}
-    ${ok.length?`<h3 style="margin:12px 0 0;font-size:15px">Inspeccionados (últimos 15 días)</h3>`+ok.map(qcFila).join(""):""}</div>`;
-  $$("#qcHome [data-qc]").forEach(b=>b.onclick=()=>qcElegir(b.dataset.qc));
-  const i=$("#qcQ");i.oninput=()=>{qcQ=i.value;qcHome()};if(foc){i.focus();try{i.setSelectionRange(pos,pos)}catch(e){}}}
+  $("#qcLst").innerHTML=(pend.length?pend.map(qcFila).join(""):`<p class="muted" style="margin:6px 0 0">${q?"Ningún contenedor pendiente con esa búsqueda.":"No hay contenedores por inspeccionar."}</p>`)+
+    (ok.length?`<h3 style="margin:12px 0 0;font-size:15px">Inspeccionados (últimos 15 días)</h3>`+ok.map(qcFila).join(""):"");
+  $$("#qcLst [data-qc]").forEach(b=>b.onclick=()=>qcElegir(b.dataset.qc))}
 function qcCodigos(d){const m=new Map(),add=(l,k)=>{const c=String(l.k||l.code||"").trim();if(!c)return;const K=c.toUpperCase(),it=ptFind(c)||{};
     const r=m.get(K)||{cod:c,desc:l.desc||it.desc||"",ce:"",f:1,um:l.um||umTxt(it.um||""),esp:0,rec:0};if(!r.desc)r.desc=l.desc||"";if(l.ce&&+l.f>0&&+l.f!==1){r.ce=l.ce;r.f=+l.f}r[k]+=+l.qty||0;m.set(K,r)};
   (d.esperado||[]).forEach(l=>add(l,"esp"));[...(d.rec||[]),...(d.man||[])].forEach(l=>add(l,"rec"));return [...m.values()].sort((a,b)=>a.cod.localeCompare(b.cod))}
