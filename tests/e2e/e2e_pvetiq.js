@@ -1,5 +1,5 @@
 // Recepción de proveedores (módulo 5): «🏷 Etiquetas» imprime una etiqueta 10×15 por pallet del packing list,
-// con proveedor, referencia y contenedor; el último pallet lleva el saldo. No guarda nada.
+// con referencia y contenedor (sin el nombre del proveedor); el último pallet lleva el saldo. No guarda nada.
 const {chromium}=require('playwright');const {execFileSync}=require('child_process');
 const PG=['-h','/var/lib/postgresql/cctest/sock','-p','55432','-U','postgres','-tAq','-v','ON_ERROR_STOP=1'];
 const sql=q=>execFileSync('psql',[...PG,'-c',q],{encoding:'utf8'}).trim();
@@ -27,7 +27,7 @@ const route=async c=>c.route(SBU+'/rest/v1/rpc/*',async r=>{const fn=r.request()
  check(/Imprimir 5 etiquetas/.test(await a.textContent('#pvEtqGo')),'Elegir códigos y rango: 3 (pallets 10–12) + 2 = 5');
  const h=await a.evaluate(i=>{const d=pvList.find(x=>x.id===i),rows=pvCuadre(d),S=pvEtqSel[i];return pvEtqHtml(d,rows.filter(r=>S[r.k]&&S[r.k].on).map(r=>({r,de:S[r.k].de,a:S[r.k].a})))},id);
  check(h.n===5&&(h.html.match(/class="lb"/g)||[]).length===5,'Se arman 5 páginas');
- check(/SHIJIAZHUANG HONGCHENG/.test(h.html)&&/36\/26 - DJ260617/.test(h.html)&&/ONEU9154322/.test(h.html),'La etiqueta lleva proveedor, referencia y contenedor');
+ check(!/SHIJIAZHUANG/.test(h.html)&&/36\/26 - DJ260617/.test(h.html)&&/ONEU9154322/.test(h.html),'La etiqueta lleva referencia y contenedor (sin el nombre del proveedor)');
  check(/>12 <span class="de">de 12/.test(h.html)&&/32 ROLLOS/.test(h.html)&&/1\.600 m/.test(h.html),'Pallet 12 de 12: 32 rollos = 1.600 m');
  // vista de las etiquetas
  const all=await a.evaluate(i=>{const d=pvList.find(x=>x.id===i),rows=pvCuadre(d);return pvEtqHtml(d,[{r:rows.find(r=>r.cod==='221601'),de:1,a:1},{r:rows.find(r=>r.cod==='110401'),de:34,a:34}]).html},id);

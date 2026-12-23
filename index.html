@@ -9367,7 +9367,6 @@ function pvEtqHtml(d,sel){const now=new Date().toISOString(),U="var(--u)";let pa
   for(const {r,de,a} of sel){const P=pvEtqPal(r);if(!P)continue;const cod=r.cod,ean=eanInt(cod),um=umTxt(r.um);
     for(let i=de;i<=a&&i<=P.n;i++){N++;const q=P.q(i),bul=P.cv?`${fmt2(q)} ${esc(q===1?r.ce:plural(r.ce))}`:`${fmt2(q)} ${esc(um)}`,conv=P.cv?`${fmt2(q*(+r.f))} ${esc(um)}`:`${fmt2(q)} ${esc(um)}`;
       pages+=`<div class="lb"><div class="hd"><span>GRUPO VECTOR</span><span>RECEPCIÓN PROVEEDOR</span></div>
-  <div class="box"><div class="k">Proveedor</div><div class="pv">${esc(d.proveedor||"—")}</div></div>
   <div class="g"><div class="box"><div class="k">Referencia</div><div class="v2">${esc(d.referencia||"—")}</div></div><div class="box"><div class="k">Contenedor</div><div class="v2">${esc(d.contenedor||d.guia||"—")}</div></div></div>
   <div class="row2"><div><div class="k">Pallet</div><div class="big">${i} <span class="de">de ${P.n}</span></div></div></div>
   <div class="k">Código de producto</div><div class="cod"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 950 250" preserveAspectRatio="none"><text x="475" y="246" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="340" textLength="946" lengthAdjust="spacingAndGlyphs">${esc(cod)}</text></svg></div>
