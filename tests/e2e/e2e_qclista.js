@@ -1,0 +1,31 @@
+// Control de calidad (celular): la lista muestra el N° de contenedor en grande, pendientes primero y buscador.
+const {chromium}=require('playwright');const {execFileSync}=require('child_process');
+const PG=['-h','/var/lib/postgresql/cctest/sock','-p','55432','-U','postgres','-tAq','-v','ON_ERROR_STOP=1'];
+const sql=q=>execFileSync('psql',[...PG,'-c',q],{encoding:'utf8'}).trim();
+function rpc(fn,args){const s=`set role anon; select rpc_test($$${fn}$$, $j$${JSON.stringify(args)}$j$::jsonb)::text;`;
+  try{return {ok:true,body:execFileSync('psql',[...PG,'-c',s],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()||'null'}}catch(e){return {ok:false,body:'{}'}}}
+const B='http://localhost:8811/index.html',SBU='https://test.supabase.co',ADMIN='clave-supervisor-123';let fail=0;const check=(c,m)=>{console.log((c?'✅ ':'❌ ')+m);if(!c)fail++};
+(async()=>{rpc('cb_configurar',{p_clave:ADMIN});sql("delete from cb_prov");
+ rpc('cb_catalogo_subir',{p_clave:ADMIN,p_items:[["221382","","Mos.Gal 14 BWG33=0.21(0.9x5)","m","ROLLO",5],["140104","","CLAVO 4 BWG8","kg","CAJA",25]],p_stock:null,p_origen:'t'});
+ const id=JSON.parse(rpc('cb_u_guardar',{p_clave:ADMIN,p_id:'',p_nombre:'Calidad',p_area:'Calidad',p_permisos:['prov_calidad'],p_activo:true}).body),tk='tok'+id+'xxxxxxxxxxxx';rpc('cb_puesto_link',{p_clave:ADMIN,p_puesto:id,p_token:tk});
+ const C=['OERU4822817','TGHU5521093','MSKU7730214','CAIU9182635','TCNU4410872'];
+ C.forEach((c,i)=>{rpc('cb_prov_guardar',{p_clave:ADMIN,p_id:null,p_doc:{tipo:'importacion',proveedor:'ACEROS DEL PACIFICO LTDA',guia:'',referencia:'32-26',contenedor:c,fecha:'2026-12-2'+(i<3?'2':'3')},p_esperado:[{code:'221382',k:'221382',qty:480,f:5,ce:'ROLLO',um:'m'},{code:'140104',k:'140104',qty:40,f:25,ce:'CAJA',um:'kg'}]})});
+ const ids=sql("select string_agg(id::text,',' order by contenedor) from cb_prov").split(',');
+ sql(`update cb_prov set recibido=now(), rec=esperado where id in ('${ids[0]}','${ids[1]}')`);
+ sql(`update cb_prov set calidad='{"estado":"terminada","codigos":{"221382":{"clas":"ok"}}}' where id='${ids[0]}'`);
+ sql(`update cb_prov set calidad='{"estado":"en_proceso","codigos":{"221382":{"clas":"ok"}}}' where id='${ids[1]}'`);
+ const b=await chromium.launch();const c=await b.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
+ await c.route(SBU+'/rest/v1/rpc/*',async r=>{const fn=r.request().url().split('/').pop();const x=rpc(fn,JSON.parse(r.request().postData()||'{}'));await r.fulfill({status:x.ok?200:400,contentType:'application/json',body:x.body})});
+ const m=await c.newPage();const errs=[];m.on('pageerror',x=>errs.push(x.message));await m.goto(`${B}?puesto=${id}&t=${tk}&u=${encodeURIComponent(SBU)}&k=anon`);await m.waitForTimeout(2000);
+ await m.fill('#puPersona','MARIA');await m.dispatchEvent('#puPersona','change');await m.waitForTimeout(300);
+ await m.click('#puMenu [data-pk="cal"]');await m.waitForTimeout(2500);
+ const tit=await m.$$eval('#qcHome [data-qc] b',x=>x.map(e=>e.textContent.replace(/\W/g,'')));
+ check(tit.length===5&&tit.every(t=>/^[A-Z]{4}\d{7}$/.test(t)),'Cada fila muestra el N° de contenedor en grande → '+tit.join(' '));
+ const pos=await m.evaluate(()=>{const t=document.querySelector('#qcHome').textContent;return [t.indexOf('Inspeccionados'),t.indexOf('CAIU9182635')]});
+ check(pos[0]>0&&pos[1]>pos[0],'Pendientes primero; la inspeccionada (CAIU9182635) va en «Inspeccionados»');
+ await m.fill('#qcQ','0872');await m.waitForTimeout(300);
+ check((await m.$$('#qcHome [data-qc]')).length===1&&/TCNU4410872/.test(await m.textContent('#qcHome'))&&await m.evaluate(()=>document.activeElement.id==='qcQ'),'Buscar por los últimos dígitos deja solo ese contenedor, sin perder el cursor');
+ await m.evaluate(()=>qcHome());check(await m.evaluate(()=>document.activeElement.id==='qcQ'&&$('#qcQ').value==='0872'),'El refresco automático no borra la búsqueda ni quita el cursor');
+ await m.click('#qcHome [data-qc]');await m.waitForTimeout(1200);check(/TCNU4410872/.test(await m.textContent('#qcWork'))&&/Ref\. 32-26/.test(await m.textContent('#qcWork')),'Al abrirlo, el contenedor sale arriba en grande');
+ check(errs.length===0,'Sin errores JS '+errs.join(' | '));
+ await b.close();console.log(fail?'FALLAS: '+fail:'TODO OK');process.exit(fail?1:0)})();
