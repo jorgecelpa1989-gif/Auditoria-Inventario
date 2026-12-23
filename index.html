@@ -9361,10 +9361,10 @@ function ppEtiqueta(d,re){const cv=ppCv(d),cod=d.k||d.code,ean=eanInt(cod),um=um
   </div></body></html>`}
 /* Etiquetas de pallet para Recepción de proveedores (módulo 5): mismo formato 10×15 que PT, con proveedor, referencia y
    contenedor. Una etiqueta por pallet del packing list (bultos x pallet; el último lleva el saldo). No guarda nada. */
-function pvEtqPal(r){if(!(r.bxp>0)||!(r.E>0))return null;const cv=!!(r.ce&&+r.f>0&&+r.f!==1),tot=cv?r.E/(+r.f):r.E,n=Math.max(1,Math.ceil(tot/r.bxp-1e-9));
-  return {n,tot,cv,q:i=>i<n?r.bxp:+(tot-r.bxp*(n-1)).toFixed(6)}}
+function pvEtqPal(r,bx){bx=+bx>0?+bx:+r.bxp;if(!(bx>0)||!(r.E>0))return null;const cv=!!(r.ce&&+r.f>0&&+r.f!==1),tot=cv?r.E/(+r.f):r.E,n=Math.max(1,Math.ceil(tot/bx-1e-9));   // bx: bultos x pallet elegidos al imprimir (si no, los del packing)
+  return {n,tot,cv,bx,q:i=>i<n?bx:+(tot-bx*(n-1)).toFixed(6)}}
 function pvEtqHtml(d,sel){const now=new Date().toISOString(),U="var(--u)";let pages="",N=0;
-  for(const {r,de,a} of sel){const P=pvEtqPal(r);if(!P)continue;const cod=r.cod,ean=eanInt(cod),um=umTxt(r.um);
+  for(const {r,de,a,bx} of sel){const P=pvEtqPal(r,bx);if(!P)continue;const cod=r.cod,ean=eanInt(cod),um=umTxt(r.um);
     for(let i=de;i<=a&&i<=P.n;i++){N++;const q=P.q(i),bul=P.cv?`${fmt2(q)} ${esc(q===1?r.ce:plural(r.ce))}`:`${fmt2(q)} ${esc(um)}`,conv=P.cv?`${fmt2(q*(+r.f))} ${esc(um)}`:`${fmt2(q)} ${esc(um)}`;
       pages+=`<div class="lb"><div class="hd"><span>GRUPO VECTOR</span><span>RECEPCIÓN PROVEEDOR</span></div>
   <div class="g"><div class="box"><div class="k">Referencia</div><div class="v2">${esc(d.referencia||"—")}</div></div><div class="box"><div class="k">Contenedor</div><div class="v2">${esc(d.contenedor||d.guia||"—")}</div></div></div>
@@ -9385,19 +9385,21 @@ function pvEtqHtml(d,sel){const now=new Date().toISOString(),U="var(--u)";let pa
 var pvEtqSel={};
 function pvEtqRender(d){const box=$("#pvEtq");if(!box||box.hidden)return;const rows=pvCuadre(d).filter(r=>pvEtqPal(r)).sort((a,b)=>String(a.cod).localeCompare(String(b.cod)));
   if(!rows.length){box.innerHTML='<b>🏷 Etiquetas de pallet</b><div class="small muted">El packing list no trae pallets ni bultos por pallet: no hay etiquetas que imprimir. Carga el packing con la columna «Pallets» o «Bultos x pallet».</div>';return}
-  const S=pvEtqSel[d.id]=pvEtqSel[d.id]||{};rows.forEach(r=>{const P=pvEtqPal(r);if(!S[r.k]||S[r.k].n!==P.n)S[r.k]={on:true,de:1,a:P.n,n:P.n}});
+  const S=pvEtqSel[d.id]=pvEtqSel[d.id]||{};rows.forEach(r=>{const x=S[r.k],P=pvEtqPal(r,x&&x.bx);if(!x||x.n!==P.n)S[r.k]={on:x?x.on:true,de:1,a:P.n,n:P.n,bx:x?x.bx:0}});
   const tot=()=>rows.reduce((a,r)=>{const x=S[r.k];return a+(x.on?Math.max(0,Math.min(x.a,x.n)-Math.max(1,x.de)+1):0)},0);
   box.innerHTML=`<div class="row"><b>🏷 Etiquetas de pallet · 10×15</b><span class="sep"></span><span class="small muted">Una por pallet según el packing list. El último pallet lleva el saldo.</span></div>
-   <div class="tbl"><table><thead><tr><th><input type="checkbox" id="pvEtqAll" aria-label="Todos"></th><th>Código</th><th>Descripción</th><th class="num">Bultos x pallet</th><th class="num">Pallets</th><th>Imprimir del … al …</th></tr></thead><tbody>${rows.map(r=>{const P=pvEtqPal(r),x=S[r.k],ul=P.q(P.n);
-     return `<tr><td><input type="checkbox" data-etc="${esc(r.k)}" ${x.on?"checked":""}></td><td class="code">${esc(r.cod)}</td><td>${esc(r.desc||"")}</td><td class="num">${fmt2(r.bxp)}${Math.abs(ul-r.bxp)>1e-6?`<span class="sub">último: ${fmt2(ul)}</span>`:""}</td><td class="num"><b>${P.n}</b></td>
+   <div class="tbl"><table><thead><tr><th><input type="checkbox" id="pvEtqAll" aria-label="Todos"></th><th>Código</th><th>Descripción</th><th class="num">Bultos x pallet <span class="small muted">(puedes cambiarlo)</span></th><th class="num">Pallets</th><th>Imprimir del … al …</th></tr></thead><tbody>${rows.map(r=>{const x=S[r.k],P=pvEtqPal(r,x.bx),ul=P.q(P.n);
+     return `<tr><td><input type="checkbox" data-etc="${esc(r.k)}" ${x.on?"checked":""}></td><td class="code">${esc(r.cod)}</td><td>${esc(r.desc||"")}</td><td class="num"><input data-etb="${esc(r.k)}" value="${fmt2(P.bx)}" inputmode="decimal" aria-label="Bultos por pallet" style="width:70px;text-align:right;padding:4px 6px${x.bx?";border-color:var(--warn)":""}">${x.bx?`<span class="sub">packing: ${fmt2(r.bxp)}</span>`:""}${Math.abs(ul-P.bx)>1e-6?`<span class="sub">último: ${fmt2(ul)}</span>`:""}</td><td class="num"><b>${P.n}</b></td>
        <td style="white-space:nowrap"><input data-etd="${esc(r.k)}" value="${x.de}" inputmode="numeric" style="width:56px;text-align:right;padding:4px 6px" aria-label="Desde"> al <input data-eta="${esc(r.k)}" value="${x.a}" inputmode="numeric" style="width:56px;text-align:right;padding:4px 6px" aria-label="Hasta"></td></tr>`}).join("")}</tbody></table></div>
    <div class="row" style="gap:8px"><button class="btn primary" id="pvEtqGo">🖨 Imprimir ${fmt(tot())} etiqueta${tot()===1?"":"s"}</button><span class="small muted">Impresora Zebra con el formato «ETIQUETA PALLET» (10×15).</span></div>`;
   const upd=()=>{const t=tot();$("#pvEtqGo").textContent=`🖨 Imprimir ${fmt(t)} etiqueta${t===1?"":"s"}`;$("#pvEtqGo").disabled=!t;$("#pvEtqAll").checked=rows.every(r=>S[r.k].on)};upd();
   $$("#pvEtq [data-etc]").forEach(c=>c.onchange=()=>{S[c.dataset.etc].on=c.checked;upd()});
   $("#pvEtqAll").onchange=e=>{rows.forEach(r=>S[r.k].on=e.target.checked);$$("#pvEtq [data-etc]").forEach(c=>c.checked=e.target.checked);upd()};
   const lim=(i,k,campo)=>{const x=S[k],v=Math.round(num(i.value)||0),ok=Math.min(x.n,Math.max(1,v||(campo==="de"?1:x.n)));x[campo]=ok;if(String(ok)!==i.value)i.value=ok;upd()};
-  $$("#pvEtq [data-etd]").forEach(i=>i.onchange=()=>lim(i,i.dataset.etd,"de"));$$("#pvEtq [data-eta]").forEach(i=>i.onchange=()=>lim(i,i.dataset.eta,"a"));
-  $("#pvEtqGo").onclick=()=>{const sel=rows.filter(r=>S[r.k].on&&S[r.k].de<=S[r.k].a).map(r=>({r,de:S[r.k].de,a:S[r.k].a})),x=pvEtqHtml(d,sel);
+  $$("#pvEtq [data-etd]").forEach(i=>i.onchange=()=>lim(i,i.dataset.etd,"de"));
+  $$("#pvEtq [data-etb]").forEach(i=>i.onchange=()=>{const k=i.dataset.etb,r=rows.find(z=>z.k===k),v=num(i.value),x=S[k];
+    x.bx=v>0&&Math.abs(v-r.bxp)>1e-9?v:0;if(!(v>0))toast("Escribe los bultos por pallet (mayor que 0)");pvEtqRender(d)});   // solo para imprimir: no cambia el packing list$$("#pvEtq [data-eta]").forEach(i=>i.onchange=()=>lim(i,i.dataset.eta,"a"));
+  $("#pvEtqGo").onclick=()=>{const sel=rows.filter(r=>S[r.k].on&&S[r.k].de<=S[r.k].a).map(r=>({r,de:S[r.k].de,a:S[r.k].a,bx:S[r.k].bx})),x=pvEtqHtml(d,sel);
     if(!x.n)return toast("Elige al menos un código");if(x.n>200&&!confirm(`Vas a imprimir ${x.n} etiquetas. ¿Seguir?`))return;ppImprimir(x.html);toast(`🖨 ${fmt(x.n)} etiqueta${x.n===1?"":"s"} enviada${x.n===1?"":"s"} a imprimir`)}}
 $("#pvEtqTog").onclick=()=>{const b=$("#pvEtq");b.hidden=!b.hidden;$("#pvEtqTog").classList.toggle("primary",!b.hidden);const d=pvList.find(x=>x.id===pvSel);if(d&&!b.hidden){pvEtqRender(d);setTimeout(()=>b.scrollIntoView({behavior:"smooth",block:"nearest"}),50)}};
 function ppImprimir(html){let f=$("#ppFrame");if(f)f.remove();f=document.createElement("iframe");f.id="ppFrame";f.setAttribute("aria-hidden","true");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";

@@ -29,6 +29,14 @@ const route=async c=>c.route(SBU+'/rest/v1/rpc/*',async r=>{const fn=r.request()
  check(h.n===5&&(h.html.match(/class="lb"/g)||[]).length===5,'Se arman 5 páginas');
  check(!/SHIJIAZHUANG/.test(h.html)&&/36\/26 - DJ260617/.test(h.html)&&/ONEU9154322/.test(h.html),'La etiqueta lleva referencia y contenedor (sin el nombre del proveedor)');
  check(/>12 <span class="de">de 12/.test(h.html)&&/32 ROLLOS/.test(h.html)&&/1\.600 m/.test(h.html),'Pallet 12 de 12: 32 rollos = 1.600 m');
+ // cambiar bultos x pallet (solo para imprimir)
+ await a.check('#pvEtq [data-etc="110401"]');await a.fill('#pvEtq [data-etb="110401"]','100');await a.dispatchEvent('#pvEtq [data-etb="110401"]','change');await a.waitForTimeout(300);
+ const t2=await a.textContent('#pvEtq');
+ check(/packing: 60/.test(t2)&&await a.inputValue('#pvEtq [data-eta="110401"]')==='20'&&!/último: 20/.test(t2),'Cambiar 60 → 100 bultos x pallet: 2.000 un = 20 pallets justos (sin saldo)');
+ const h2=await a.evaluate(i=>{const d=pvList.find(x=>x.id===i),rows=pvCuadre(d),S=pvEtqSel[i];return pvEtqHtml(d,[{r:rows.find(r=>r.cod==='110401'),de:20,a:20,bx:S['110401'].bx}]).html},id);
+ check(/>20 <span class="de">de 20/.test(h2)&&/100 un/.test(h2),'Etiqueta: «Pallet 20 de 20 · 100 un»');
+ check(sql(`select esperado->0->>'bxp' from cb_prov where id='${id}'`)==='60','El packing list guardado no cambia (sigue en 60)');
+ await a.locator('#pvEtq').screenshot({path:S+'/pvetq_bxp.png'});
  // vista de las etiquetas
  const all=await a.evaluate(i=>{const d=pvList.find(x=>x.id===i),rows=pvCuadre(d);return pvEtqHtml(d,[{r:rows.find(r=>r.cod==='221601'),de:1,a:1},{r:rows.find(r=>r.cod==='110401'),de:34,a:34}]).html},id);
  const l=await b.newPage({viewport:{width:378,height:567},deviceScaleFactor:2});await l.setContent(all);await l.waitForTimeout(300);
