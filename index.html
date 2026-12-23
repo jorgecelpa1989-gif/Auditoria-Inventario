@@ -5359,6 +5359,77 @@ end $$;
 revoke all on function public.cb_pt_prod_directo(text, jsonb) from public;
 grant execute on function public.cb_pt_prod_directo(text, jsonb) to anon, authenticated;
 
+-- =====================================================================
+--  Entrega MP · permiso nuevo de supervisor "mp_recepcion": registrar y corregir lo RECIBIDO
+--  (lado R) desde el panel, sin crear, asignar, extender, cerrar, liberar ni bloquear entregas.
+--  Reemplaza 3 funciones (mismo código + el permiso nuevo); lo demás no cambia.
+-- =====================================================================
+create or replace function public.cb_mov_agregar_panel(p_clave text, p_id uuid, p_rol text, p_hora text, p_data jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m cb_mov; v_t timestamptz; v_lid text; v_dia date; r text := cb_puede(p_clave, 'mp_operar|mp_recepcion');
+begin
+  -- "mp_recepcion": solo el lado Recibe (producción); el lado Entrega sigue exigiendo "mp_operar"
+  if p_rol not in ('E','R') then raise exception 'datos_invalidos'; end if;
+  if p_rol <> 'R' and r = 'sup' and not cb_sup_tiene(p_clave, 'mp_operar') then raise exception 'sin_permiso'; end if;
+  select * into m from cb_mov where id = p_id;
+  if not found then raise exception 'no_existe'; end if;
+  if coalesce(p_data->>'code','') = '' or coalesce((p_data->>'qty')::numeric, 0) <= 0 or (p_data->>'qty')::numeric > 1000000 then raise exception 'datos_invalidos'; end if;
+  v_dia := (m.creado at time zone 'America/Santiago')::date;
+  begin v_t := (v_dia + coalesce(nullif(p_hora,'')::time, (m.creado at time zone 'America/Santiago')::time)) at time zone 'America/Santiago';
+  exception when others then raise exception 'datos_invalidos'; end;
+  if v_t > now() then v_t := now(); end if;
+  v_lid := 'man-' || encode(extensions.gen_random_bytes(8), 'hex');
+  insert into cb_mov_lect(mov, rol, lid, data)
+  values (p_id, p_rol, v_lid, p_data || jsonb_build_object('lid', v_lid, 't', v_t, 'user', coalesce(cb_sup_nombre(p_clave), p_data->>'user', 'Supervisor'),
+          'manual', jsonb_build_object('por', left(coalesce(cb_sup_nombre(p_clave), p_data->>'user', 'Supervisor'), 80), 'at', now(), 'via', 'panel')));
+  return jsonb_build_object('lid', v_lid, 't', v_t);
+end $$;
+
+create or replace function public.cb_mov_corregir(p_clave text, p_id uuid, p_rol text, p_lid text, p_qty numeric) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare r text := cb_puede(p_clave, 'mp_operar|mp_recepcion'); m cb_mov; d jsonb; v_por text := left(coalesce(cb_sup_nombre(p_clave), 'Supervisor'), 80);
+begin
+  if p_rol not in ('E','R') then raise exception 'datos_invalidos'; end if;
+  if p_rol <> 'R' and r = 'sup' and not cb_sup_tiene(p_clave, 'mp_operar') then raise exception 'sin_permiso'; end if;   -- "mp_recepcion": solo lo recibido
+  if p_qty is null or p_qty < 0 or p_qty > 1000000 then raise exception 'cantidad_invalida'; end if;
+  select * into m from cb_mov where id = p_id;
+  if not found then raise exception 'no_existe'; end if;
+  select data into d from cb_mov_lect where mov = p_id and rol = p_rol and lid = p_lid for update;
+  if not found then raise exception 'no_existe'; end if;
+  update cb_mov_lect set data = d || jsonb_build_object('qty', p_qty, 'ed', coalesce(d->'ed', '[]'::jsonb)
+           || jsonb_build_array(jsonb_build_object('de', d->'qty', 'a', p_qty, 'por', v_por, 't', now())))
+   where mov = p_id and rol = p_rol and lid = p_lid;
+  return jsonb_build_object('lid', p_lid, 'qty', p_qty);
+end $$;
+
+-- Permiso nuevo en la lista de supervisores (exige "mp_ver").
+create or replace function public.cb_sup_guardar(p_clave text, p_id text, p_nombre text, p_permisos jsonb, p_activo boolean default true)
+returns text language plpgsql security definer set search_path = public, extensions as $$
+declare v_id text := nullif(trim(coalesce(p_id,'')), ''); v_perm text[]; par record;
+begin
+  perform cb_check(p_clave);
+  if coalesce(trim(p_nombre),'') = '' then raise exception 'falta_nombre'; end if;
+  if p_permisos is null or jsonb_typeof(p_permisos) <> 'array' then raise exception 'datos_invalidos'; end if;
+  select coalesce(array_agg(distinct x), '{}') into v_perm from jsonb_array_elements_text(p_permisos) x;
+  if exists (select 1 from unnest(v_perm) x where x not in ('inv_ver','inv_operar','mp_ver','mp_solicitar','mp_operar','mp_eliminar',
+      'pt_ver','pt_corregir','pt_producir','mp_recepcion','dev_ver','dev_crear','dev_todas','dev_cerrar','dev_eliminar','usr_admin',
+      'prov_ver','prov_operar','prov_eliminar','ubi_ver','ubi_operar')) then raise exception 'datos_invalidos'; end if;
+  -- para operar o eliminar hay que poder ver el módulo
+  for par in select * from (values ('inv_operar','inv_ver'),('mp_solicitar','mp_ver'),('mp_operar','mp_ver'),('mp_operar','mp_solicitar'),('mp_eliminar','mp_ver'),
+      ('pt_corregir','pt_ver'),('mp_recepcion','mp_ver'),('dev_crear','dev_ver'),('dev_todas','dev_ver'),('dev_cerrar','dev_ver'),('dev_eliminar','dev_ver'),
+      ('prov_operar','prov_ver'),('prov_eliminar','prov_ver'),('ubi_operar','ubi_ver')) v(hijo, padre) loop
+    if par.hijo = any(v_perm) and not (par.padre = any(v_perm)) then v_perm := v_perm || par.padre; end if;
+  end loop;
+  if v_id is null then
+    if (select count(*) from cb_sup) >= 50 then raise exception 'datos_invalidos'; end if;
+    v_id := 's_' || encode(extensions.gen_random_bytes(5), 'hex');
+    insert into cb_sup(id, nombre, permisos, activo) values (v_id, left(trim(p_nombre), 80), v_perm, coalesce(p_activo, true));
+  else
+    update cb_sup set nombre = left(trim(p_nombre), 80), permisos = v_perm, activo = coalesce(p_activo, activo) where id = v_id;
+    if not found then raise exception 'no_existe'; end if;
+  end if;
+  return v_id;
+end $$;
 </script>
   </div>
 
@@ -6535,7 +6606,7 @@ const sbRef=u=>{const m=String(u||"").match(/^https:\/\/([a-z0-9]{10,40})\.supab
 const sbUrl=u=>{u=norm(u).replace(/\/+$/,"").replace(/\/rest\/v1.*$/,"");if(/^[a-z0-9]{10,40}$/i.test(u))u="https://"+u+".supabase.co";return u};
 /* Permiso que exige cada función de panel (igual que en el servidor). "__admin" = solo el administrador. */
 const SUP_FN={cb_listar:"inv_ver",cb_sku_subir:"inv_operar",cb_sku_estado:"inv_ver",cb_conteo_foto:"inv_operar",cb_conteo_fotos:"inv_ver",cb_lecturas_de:"inv_ver",cb_conteo_codigos:"inv_ver",cb_catalogo_stock:"inv_ver",cb_crear:"inv_operar",cb_conteo_editar:"inv_operar",cb_conteo_asignar:"inv_operar",cb_finalizar:"inv_operar",cb_bloquear:"inv_operar",cb_liberar:"inv_operar",cb_catalogo_subir:"inv_operar",
-  cb_mov_listar:"mp_ver",cb_mov_lecturas:"mp_ver",cb_mov_crear:"mp_solicitar",cb_mov_agregar_panel:"mp_operar",cb_mov_corregir:"mp_operar",cb_mov_activar:"mp_operar",cb_mov_extender:"mp_operar",cb_mov_asignar:"mp_operar",cb_mov_bloquear:"mp_operar",cb_mov_liberar:"mp_operar",cb_mov_eliminar:"mp_eliminar",cb_mov_restaurar:"mp_eliminar",cb_mov_anulados:"mp_ver",
+  cb_mov_listar:"mp_ver",cb_mov_lecturas:"mp_ver",cb_mov_crear:"mp_solicitar",cb_mov_agregar_panel:"mp_operar|mp_recepcion",cb_mov_corregir:"mp_operar|mp_recepcion",cb_mov_activar:"mp_operar",cb_mov_extender:"mp_operar",cb_mov_asignar:"mp_operar",cb_mov_bloquear:"mp_operar",cb_mov_liberar:"mp_operar",cb_mov_eliminar:"mp_eliminar",cb_mov_restaurar:"mp_eliminar",cb_mov_anulados:"mp_ver",
   cb_pt_listar:"pt_ver",cb_pt_prod_registrar:"pt_producir",cb_pt_prod_directo:"pt_producir",cb_pt_prod_dia:"pt_producir",cb_pt_prod_impreso:"pt_producir",cb_pt_prod_corregir:"pt_producir",cb_pt_editar_panel:"pt_corregir",cb_pt_agregar_panel:"pt_corregir",cb_dev_listar:"dev_ver",cb_dev_crear_panel:"dev_crear",cb_dev_cerrar:"dev_cerrar",cb_dev_reabrir:"dev_cerrar",cb_dev_recibir_panel:"dev_cerrar",cb_dev_eliminar:"dev_eliminar",cb_dev_restaurar:"dev_eliminar",cb_dev_anulados:"dev_ver",
   cb_u_listar:"usr_admin|inv_operar|mp_operar",cb_puesto_estado:"usr_admin|inv_operar|mp_operar",cb_u_guardar:"usr_admin",cb_u_liberar:"usr_admin",cb_u_eliminar:"usr_admin",cb_puesto_link:"usr_admin",
   cb_prov_listar:"prov_ver",cb_prov_guardar:"prov_operar",cb_prov_agregar_panel:"prov_operar",cb_prov_corregir:"prov_operar",cb_prov_obs:"prov_operar",cb_prov_cerrar:"prov_operar",cb_prov_eliminar:"prov_eliminar",cb_prov_restaurar:"prov_eliminar",cb_prov_anulados:"prov_ver",cb_ubic_datos:"ubi_ver",cb_ubic_inv_aplicar:"ubi_operar",cb_ubic_inv_hist:"ubi_ver",cb_ubic_guardar:"ubi_operar",cb_ubic_mover_panel:"ubi_operar",cb_ubic_anular:"ubi_operar",
@@ -6912,12 +6983,13 @@ const pvCan=p=>p==="mp_cerrar"?(supOn()?pvCan("mp_operar"):true):supOn()?(SUPI.p
 function navGrupos(){for(const g of $$("nav.tabs .navGrp")){let ok=false;for(let e=g.nextElementSibling;e&&!e.classList.contains("navGrp");e=e.nextElementSibling)if(e.tagName==="BUTTON"&&!e.hidden&&e.classList.contains("pvOk"))ok=true;g.classList.toggle("pvOk",ok)}}
 const SUP_VISTAS=[["erp","inv_ver"],["mp","mp_ver"],["resultado","inv_ver"],["pt","pt_ver"],["ptprod","pt_producir"],["devol","dev_ver"],["permisos","usr_admin"],["prov","prov_ver"],["ubic","ubi_ver"]];
 const pvViews=()=>supOn()?SUP_VISTAS.filter(x=>pvCan(x[1])).map(x=>x[0]):prodMode()?["mp","pt"]:null;   // null = sin límite (administrador)
-const mpLim=()=>prodMode()||(supOn()&&!pvCan("mp_operar"));       // solo solicita: no activa, asigna ni cierra
+const mpLim=()=>prodMode()||(supOn()&&!pvCan("mp_operar"));
+const mpSoloRec=()=>supOn()&&!pvCan("mp_operar")&&pvCan("mp_recepcion");   // registra y corrige solo lo recibido (lado R)       // solo solicita: no activa, asigna ni cierra
 const catRemoto=()=>prodMode()||(supOn()&&!pvCan("inv_operar"));  // usa la lista de productos de la nube, no un ERP cargado aquí
 /* Lo que se oculta cuando falta cada permiso (el servidor lo rechaza igual). */
 const SUP_SIEMPRE="#sbCard,#appUrlCard,#supAdm,#mpAcc";
 const SUP_HIDE={inv_operar:"#skuCard,#v-erp>.card:first-child,#erpMapCard,#factCard,#maestroCard,#edCard,#reCard,#btnReset,#btnResetAll,[data-fz],[data-lb],[data-lbl],[data-lbb],[data-lbf],select[data-lba]",
-  mp_solicitar:"#solCard",mp_operar:"#v-mp .supOnly,#btnAct,#actAsig,#btnFinMov,#btnExt,#mpAddTog,#mpModTog,#mpAddPanel,[data-sa],[data-lbml],[data-lbmb]",mp_eliminar:"[data-mx]",
+  mp_solicitar:"#solCard",mp_operar:"#v-mp .supOnly,#btnAct,#actAsig,#btnFinMov,#btnExt,[data-sa],[data-lbml],[data-lbmb]",mp_eliminar:"[data-mx]","mp_operar|mp_recepcion":"#mpAddTog,#mpModTog,#mpAddPanel",
   pt_corregir:"[data-pted],[data-ptsn],#ptAddTog,#ptAddPanel",dev_crear:"#dpCard",dev_cerrar:"#dvCerrar,#dvReabrir,#dvRecPanel",dev_eliminar:"#dvDel",prov_operar:"#pvNewTog,#pvForm,#pvAddTog,#pvAdd,#pvEdTog,#pvCerrar,#pvModTog,[data-pvq],[data-pvg],#pvObsOk",prov_eliminar:"#pvDel",ubi_operar:"#ubCargaTog,#ubCarga,#ubMovTog,#ubMovBox,[data-uban],#ubInvTog,#ubInv",usr_admin:"#uEdCard,#puAdm,[data-lbu],[data-lbk]"};
 function supApply(){
   const on=supOn();document.body.classList.toggle("supv",on);
@@ -6927,7 +6999,7 @@ function supApply(){
   if(!on){st.textContent="";$$("nav.tabs button").forEach(b=>b.classList.remove("pvOk"));return false}
   chip.textContent="👤 "+(SUPI.nombre||"Supervisor");
   const V=pvViews();$$("nav.tabs button").forEach(b=>b.classList.toggle("pvOk",V.includes(b.dataset.v)));navGrupos();
-  st.textContent="body.supv nav.tabs button:not(.pvOk),body.supv nav.tabs .navGrp:not(.pvOk),"+SUP_SIEMPRE+"{display:none!important}"+Object.entries(SUP_HIDE).filter(([k])=>!pvCan(k)).map(([,sel])=>sel+"{display:none!important}").join("")
+  st.textContent="body.supv nav.tabs button:not(.pvOk),body.supv nav.tabs .navGrp:not(.pvOk),"+SUP_SIEMPRE+"{display:none!important}"+Object.entries(SUP_HIDE).filter(([k])=>!k.split("|").some(pvCan)).map(([,sel])=>sel+"{display:none!important}").join("")
     +(pvCan("inv_operar")?"":"#v-resultado .card:has(#btnReset){display:none!important}");   // regla aparte: si el navegador no entiende :has, no arrastra a las demás
   if(!V.length)lockScreen("Tu acceso todavía no tiene módulos habilitados. Habla con el administrador.","Sin módulos habilitados","🔒",true);
   return true;
@@ -7220,16 +7292,16 @@ async function accSet(){
 /* ---------- 6 · Permisos: supervisores de área (administrador) ---------- */
 var SUPS=null, supEdit=null, supBusy=false;
 const SUP_PERM=[["inv_ver","Inventario","Ver el panel, conteos y resultados"],["inv_operar","Inventario","Cargar el ERP, crear, modificar, asignar y finalizar conteos"],
-  ["mp_ver","Entrega MP","Ver el panel y el detalle"],["mp_solicitar","Entrega MP","Crear solicitudes de MP"],["mp_operar","Entrega MP","Crear entregas, asignar, extender, cerrar, liberar y bloquear"],["mp_eliminar","Entrega MP","Eliminar entregas"],
+  ["mp_ver","Entrega MP","Ver el panel y el detalle"],["mp_solicitar","Entrega MP","Crear solicitudes de MP"],["mp_operar","Entrega MP","Crear entregas, asignar, extender, cerrar, liberar y bloquear"],["mp_recepcion","Entrega MP","Registrar y corregir lo recibido (sin crear, asignar, extender, cerrar ni bloquear)"],["mp_eliminar","Entrega MP","Eliminar entregas"],
   ["pt_ver","Recepción PT","Ver cuadraturas y bajar Excel"],["pt_corregir","Recepción PT","Corregir, anular y agregar registros"],["pt_producir","Producción PT · etiquetas","Registrar pallets e imprimir sus etiquetas (PC de producción)"],
   ["dev_ver","Devoluciones","Ver devoluciones y su avance"],["dev_crear","Devoluciones","Crear devoluciones"],["dev_todas","Devoluciones","Todas las áreas (sin esto, solo Producción)"],["dev_cerrar","Devoluciones","Cerrar devoluciones"],["dev_eliminar","Devoluciones","Eliminar devoluciones"],
   ["prov_ver","Recepción proveedores","Ver recepciones, cuadre y bajar Excel"],["prov_operar","Recepción proveedores","Crear recepciones, packing list, agregar, corregir y cerrar"],["prov_eliminar","Recepción proveedores","Eliminar recepciones"],
   ["ubi_ver","Almacenamiento","Ver el mapa, dónde está cada producto, movimientos y Excel"],["ubi_operar","Almacenamiento","Cargar ubicaciones, registrar y anular movimientos"],
   ["usr_admin","Usuarios de celulares","Crear, editar, liberar, bloquear y eliminar usuarios"]];
-const SUP_TXT={inv_ver:"Inventario · ver",inv_operar:"Inventario · operar",mp_ver:"MP · ver",mp_solicitar:"MP · solicitar",mp_operar:"MP · operar",mp_eliminar:"MP · anular",pt_ver:"PT · ver",pt_corregir:"PT · corregir",pt_producir:"PT · etiquetas producción",
+const SUP_TXT={inv_ver:"Inventario · ver",inv_operar:"Inventario · operar",mp_ver:"MP · ver",mp_solicitar:"MP · solicitar",mp_operar:"MP · operar",mp_recepcion:"MP · recepción",mp_eliminar:"MP · anular",pt_ver:"PT · ver",pt_corregir:"PT · corregir",pt_producir:"PT · etiquetas producción",
   dev_ver:"Devoluciones · ver",dev_crear:"Devoluciones · crear",dev_todas:"Devoluciones · todas las áreas",dev_cerrar:"Devoluciones · cerrar",dev_eliminar:"Devoluciones · anular",prov_ver:"Proveedores · ver",prov_operar:"Proveedores · operar",prov_eliminar:"Proveedores · anular",ubi_ver:"Almacenamiento · ver",ubi_operar:"Almacenamiento · operar",usr_admin:"Usuarios"};
 /* Para operar o eliminar hay que poder ver el módulo (el servidor lo exige igual). */
-const SUP_PADRES={inv_operar:["inv_ver"],mp_solicitar:["mp_ver"],mp_operar:["mp_ver","mp_solicitar"],mp_eliminar:["mp_ver"],pt_corregir:["pt_ver"],dev_crear:["dev_ver"],dev_todas:["dev_ver"],dev_cerrar:["dev_ver"],dev_eliminar:["dev_ver"],prov_operar:["prov_ver"],prov_eliminar:["prov_ver"],ubi_operar:["ubi_ver"]};
+const SUP_PADRES={inv_operar:["inv_ver"],mp_solicitar:["mp_ver"],mp_operar:["mp_ver","mp_solicitar"],mp_eliminar:["mp_ver"],mp_recepcion:["mp_ver"],pt_corregir:["pt_ver"],dev_crear:["dev_ver"],dev_todas:["dev_ver"],dev_cerrar:["dev_ver"],dev_eliminar:["dev_ver"],prov_operar:["prov_ver"],prov_eliminar:["prov_ver"],ubi_operar:["ubi_ver"]};
 const supLink=id=>{const t=(SB.sup||{})[id];return t?appUrl()+"?sup="+encodeURIComponent(id)+"&t="+encodeURIComponent(t)+sbLinkParams():""};
 const supMsg=e=>/function|PGRST202|404/.test(e.message)?"Falta ejecutar en Supabase la actualización 17 (supervisores).":({falta_nombre:"Escribe el nombre.",no_existe:"Ese supervisor ya no existe.",datos_invalidos:"Falta ejecutar en Supabase la actualización 18 (permisos por módulo)."}[e.message]||movMsg(e));
 async function supCargar(){const r=await rpc(SB,"cb_sup_listar",{p_clave:SB.admin});SUPS=Array.isArray(r)?r:[];return SUPS}
@@ -7407,7 +7479,19 @@ async function activarMov(m){
 }
 // Aviso de solicitudes nuevas (solo el supervisor): número en la pestaña, banner y sonido.
 var solVistas=store.get("inv_solvistas",[]);
+function avisoRecepcion(){
+  const hoy=Date.now()-12*3600e3,abiertas=[...movLive.values()].filter(x=>!x.finalizado&&!esSolicitada(x)&&!movHide.includes(x.id)&&!isVenc(x.vence)&&!((x.lados||{}).R||{}).terminado);
+  const n=$("#nSol");n.hidden=!abiertas.length;n.textContent=abiertas.length;
+  const nuevas=abiertas.filter(x=>!solVistas.includes(x.id)&&new Date(x.creado).getTime()>hoy);
+  if(nuevas.length){solVistas=solVistas.concat(nuevas.map(x=>x.id)).slice(-200);store.set("inv_solvistas",solVistas);
+    audio.beep(true);setTimeout(()=>audio.beep(true),220);setTimeout(()=>audio.beep(true),440);
+    const x=nuevas[0];toast(`🔔 Nueva entrega de MP para recibir${x.meta&&x.meta.ref?" · "+x.meta.ref:""}${nuevas.length>1?` (+${nuevas.length-1})`:""}`)}
+  const al=$("#mpAlert");if(!al)return;
+  al.innerHTML=abiertas.map(x=>`<div class="solAlert"><span>📦 <b>Entrega de MP por recibir</b>${x.meta&&x.meta.ref?" · "+esc(x.meta.ref):""} · ${esc(x.nombre||"")} · ${hace(x.creado)}</span><span class="sep"></span><button class="btn sm accent" data-sr="${esc(x.id)}">Ver</button></div>`).join("");
+  $$("#mpAlert [data-sr]").forEach(b=>b.onclick=()=>{movSel=b.dataset.sr;store.set("inv_movsel",movSel);if($("#v-mp").hidden)show("mp");else{refreshMov(true);renderMp()}setTimeout(()=>$("#mpCard").scrollIntoView({behavior:"smooth",block:"start"}),80)});
+}
 function avisoSolicitudes(){
+  if(nubeOn()&&mpSoloRec())return avisoRecepcion();
   if(mpLim()||!nubeOn())return;
   const pend=[...movLive.values()].filter(x=>esSolicitada(x)&&!movHide.includes(x.id)).sort((a,b)=>String(b.creado).localeCompare(String(a.creado)));
   const n=$("#nSol");n.hidden=!pend.length;n.textContent=pend.length;
@@ -7420,13 +7504,14 @@ function avisoSolicitudes(){
   al.innerHTML=pend.map(x=>`<div class="solAlert"><span>🔔 <b>Solicitud de ${esc(x.meta.por||"producción")}</b> · ${fmt((x.meta.sol||[]).length)} productos${x.meta.ref?" · "+esc(x.meta.ref):""} · ${hace(x.creado)}</span><span class="sep"></span><button class="btn sm accent" data-sa="${x.id}">Revisar y generar link</button></div>`).join("");
   $$("#mpAlert [data-sa]").forEach(b=>b.onclick=()=>{movSel=b.dataset.sa;store.set("inv_movsel",movSel);if($("#v-mp").hidden)show("mp");else{refreshMov(true);renderMp()}setTimeout(()=>$("#mpCard").scrollIntoView({behavior:"smooth",block:"start"}),80)});
 }
-setInterval(()=>{if(nubeOn()&&!mpLim()&&!document.hidden&&$("#v-mp").hidden)refreshMov(false)},30000);
+setInterval(()=>{if(nubeOn()&&(!mpLim()||mpSoloRec())&&!document.hidden&&$("#v-mp").hidden)refreshMov(false)},30000);
 function renderMpCmp(){
   const card=$("#mpCard"), m=movById(movSel);
   $("#mpEmpty").hidden=!!m;
   $("#mpEmptyTxt").textContent=mpDiaV()!=="all"&&!movList().some(mpDiaOk)?`No hay entregas creadas el ${$("#mpDia").selectedOptions[0]?$("#mpDia").selectedOptions[0].textContent.replace(/^(Hoy|Ayer) · /,"").toLowerCase():"día elegido"}. Elige otro día arriba, o genera una solicitud.`:"Genera una solicitud o elige una entrega de la lista para ver aquí, en tiempo real, lo solicitado, entregado y recibido.";
   if(!m){card.hidden=true;return}card.hidden=false;
-  {const no=!mpPuedeAg()||esSolicitada(movLive.get(m.id));$("#mpAddTog").hidden=no;if(no)$("#mpAddPanel").hidden=true;else if(!$("#mpAddPanel").hidden)mpAdInfo()}
+  {const no=!mpPuedeAg()||esSolicitada(movLive.get(m.id));$("#mpAddTog").hidden=no;if(no)$("#mpAddPanel").hidden=true;else if(!$("#mpAddPanel").hidden)mpAdInfo();
+   const sel=$("#mpAdL"),so=mpSoloRec();sel.querySelector('option[value="E"]').hidden=so;sel.disabled=so;if(so)sel.value="R"}
   const x=movLive.get(m.id),L=(x&&x.lados)||{};
   const sol=esSolicitada(x), open=x&&!x.finalizado&&!isVenc(x.vence);
   $("#mpAct").innerHTML=sol?(mpLim()?`<div class="notice">Solicitud enviada a bodega${x.meta.por?" por "+esc(x.meta.por):""} ${hace(x.creado)}. Bodega la asigna a quien entrega y quien recibe; aquí verás el avance en vivo.</div>`
@@ -7466,9 +7551,9 @@ function renderMpCmp(){
     :`<tr><td colspan="8" class="muted">${rows.length?"Nada con este filtro.":"Todavía no llegan lecturas de los celulares."}</td></tr>`)+"</tbody>";
   const ls=[...(movLect[m.id]||[])].sort((a,b)=>String(b.t).localeCompare(String(a.t)));
   $("#mpDetBox").querySelector("summary").textContent=`Detalle de lecturas (${fmt(ls.length)})`;
-  const puedeEd=pvCan("mp_operar");   // también en entregas cerradas (ajuste del supervisor, con historial)
+  const puedeEd=pvCan("mp_operar")||pvCan("mp_recepcion"),edRol=r=>pvCan("mp_operar")||r==="R";   // también en entregas cerradas (ajuste, con historial); "mp_recepcion" solo lo recibido
   $("#mpDet").innerHTML=`<thead><tr><th>Rol</th><th>Hora</th><th>Persona</th><th>Código</th><th>Descripción</th><th class="num">Unidades</th><th class="num">Conversión</th>${puedeEd?"<th></th>":""}</tr></thead><tbody>`+
-    ls.map(d=>`<tr${+d.qty===0&&d.ed?' style="opacity:.55"':""}><td><span class="pill ${d.rol==="E"?"p-info":"p-ok"}">${ROL[d.rol]||d.rol}</span></td><td>${hhmm(d.t)}</td><td>${esc(d.user||"")}${d.manual?' <span class="pill p-warn" title="Agregado a mano desde el panel">a mano</span>':""}</td><td class="code">${esc(d.code)}</td><td class="desc">${esc(d.desc||"")}${Array.isArray(d.ed)&&d.ed.length?`<span class="sub">✎ ${d.ed.map(x=>`${fmt2(+x.de)} → ${fmt2(+x.a)}${+x.a===0?" (anulado)":""} · ${esc(x.por||"")} ${x.t?hm24(x.t):""}`).join(" · ")}</span>`:""}</td>${(()=>{const [u,c]=uCv(d.qty,d.ce,d.f,d.um);return `<td class="num">${u}</td><td class="num">${c}</td>`})()}${puedeEd&&d.lid?`<td><button class="btn sm" data-mped="${esc(d.rol)}|${esc(d.lid)}" title="Corregir la cantidad (0 = anular)">✎ Modificar</button></td>`:puedeEd?"<td></td>":""}</tr>`).join("")+"</tbody>";
+    ls.map(d=>`<tr${+d.qty===0&&d.ed?' style="opacity:.55"':""}><td><span class="pill ${d.rol==="E"?"p-info":"p-ok"}">${ROL[d.rol]||d.rol}</span></td><td>${hhmm(d.t)}</td><td>${esc(d.user||"")}${d.manual?' <span class="pill p-warn" title="Agregado a mano desde el panel">a mano</span>':""}</td><td class="code">${esc(d.code)}</td><td class="desc">${esc(d.desc||"")}${Array.isArray(d.ed)&&d.ed.length?`<span class="sub">✎ ${d.ed.map(x=>`${fmt2(+x.de)} → ${fmt2(+x.a)}${+x.a===0?" (anulado)":""} · ${esc(x.por||"")} ${x.t?hm24(x.t):""}`).join(" · ")}</span>`:""}</td>${(()=>{const [u,c]=uCv(d.qty,d.ce,d.f,d.um);return `<td class="num">${u}</td><td class="num">${c}</td>`})()}${puedeEd&&d.lid&&edRol(d.rol)?`<td><button class="btn sm" data-mped="${esc(d.rol)}|${esc(d.lid)}" title="Corregir la cantidad (0 = anular)">✎ Modificar</button></td>`:puedeEd?"<td></td>":""}</tr>`).join("")+"</tbody>";
   $$("#mpDet [data-mped]").forEach(b=>b.onclick=async()=>{const [rol,lid]=b.dataset.mped.split("|"),d=(movLect[m.id]||[]).find(x=>x.lid===lid&&x.rol===rol);if(!d)return;
     const u=d.ce&&+d.f!==1?plural(d.ce):umTxt(d.um||""),v=prompt(`${ROL[rol]||rol} · ${d.code} ${d.desc||""}\nNueva cantidad (en ${u}). Escribe 0 para anular un registro equivocado:`,fmt2(+d.qty));if(v==null)return;
     const q=num(v);if(q==null||q<0)return toast("Escribe una cantidad (0 o más)");
@@ -7488,7 +7573,7 @@ const mpDiaDe=m=>{const h=new Date();h.setHours(0,0,0,0);const d=new Date(m.crea
 function mpDiaOk(m){const v=mpDiaV();return v==="all"||mpDiaDe(m)===v}
 $$(".mpDiaSel").forEach(sel=>sel.onchange=()=>{mpDiaSet(sel.value);movSel=null;store.set("inv_movsel",null);$("#mpAddPanel").hidden=true;renderMp();refreshMov(true)});
 /* ---------- Entrega MP: agregar un registro que faltó (igual que Recepción PT) ---------- */
-const mpPuedeAg=()=>typeof pvCan==="function"?pvCan("mp_operar"):!prodMode();
+const mpPuedeAg=()=>typeof pvCan==="function"?pvCan("mp_operar")||pvCan("mp_recepcion"):!prodMode();
 function mpAdItem(){const c=codeStr($("#mpAdCod").value);if(!c)return null;const its=(typeof movCatalog==="function"&&movCatalog())||[];const k=key(c);return its.find(i=>key(i.cod)===k||(i.ean&&String(i.ean).split(/[;,/ ]+/).some(e=>key(e)===k)))||null}
 function mpAdInfo(){const it=mpAdItem(),c=$("#mpAdCod").value.trim(),cv=it&&conv(it),m=movById(movSel);
   $("#mpAdQL").textContent=it?`Cantidad (${cv?plural(it.ce).toLowerCase():umTxt(it.um)})`:"Cantidad";
