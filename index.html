@@ -9430,7 +9430,8 @@ function pvEtqRender(d){const box=$("#pvEtq");if(!box||box.hidden)return;const r
   const lim=(i,k,campo)=>{const x=S[k],v=Math.round(num(i.value)||0),ok=Math.min(x.n,Math.max(1,v||(campo==="de"?1:x.n)));x[campo]=ok;if(String(ok)!==i.value)i.value=ok;upd()};
   $$("#pvEtq [data-etd]").forEach(i=>i.onchange=()=>lim(i,i.dataset.etd,"de"));
   $$("#pvEtq [data-etb]").forEach(i=>i.onchange=()=>{const k=i.dataset.etb,r=rows.find(z=>z.k===k),v=num(i.value),x=S[k];
-    x.bx=v>0&&Math.abs(v-r.bxp)>1e-9?v:0;if(!(v>0))toast("Escribe los bultos por pallet (mayor que 0)");pvEtqRender(d)});   // solo para imprimir: no cambia el packing list$$("#pvEtq [data-eta]").forEach(i=>i.onchange=()=>lim(i,i.dataset.eta,"a"));
+    x.bx=v>0&&Math.abs(v-r.bxp)>1e-9?v:0;if(!(v>0))toast("Escribe los bultos por pallet (mayor que 0)");pvEtqRender(d)});   // solo para imprimir: no cambia el packing list
+  $$("#pvEtq [data-eta]").forEach(i=>i.onchange=()=>lim(i,i.dataset.eta,"a"));
   $("#pvEtqGo").onclick=()=>{const sel=rows.filter(r=>S[r.k].on&&S[r.k].de<=S[r.k].a).map(r=>({r,de:S[r.k].de,a:S[r.k].a,bx:S[r.k].bx})),x=pvEtqHtml(d,sel);
     if(!x.n)return toast("Elige al menos un código");if(x.n>200&&!confirm(`Vas a imprimir ${x.n} etiquetas. ¿Seguir?`))return;ppImprimir(x.html);toast(`🖨 ${fmt(x.n)} etiqueta${x.n===1?"":"s"} enviada${x.n===1?"":"s"} a imprimir`)}}
 $("#pvEtqTog").onclick=()=>{const b=$("#pvEtq");b.hidden=!b.hidden;$("#pvEtqTog").classList.toggle("primary",!b.hidden);const d=pvList.find(x=>x.id===pvSel);if(d&&!b.hidden){pvEtqRender(d);setTimeout(()=>b.scrollIntoView({behavior:"smooth",block:"nearest"}),50)}};

@@ -25,6 +25,9 @@ const route=async c=>c.route(SBU+'/rest/v1/rpc/*',async r=>{const fn=r.request()
  // sin el código 110401 y del 10 al 12 en 221601
  await a.uncheck('#pvEtq [data-etc="110401"]');await a.fill('#pvEtq [data-etd="221601"]','10');await a.dispatchEvent('#pvEtq [data-etd="221601"]','change');
  check(/Imprimir 5 etiquetas/.test(await a.textContent('#pvEtqGo')),'Elegir códigos y rango: 3 (pallets 10–12) + 2 = 5');
+ await a.fill('#pvEtq [data-eta="221601"]','11');await a.dispatchEvent('#pvEtq [data-eta="221601"]','change');
+ check(/Imprimir 4 etiquetas/.test(await a.textContent('#pvEtqGo')),'Cambiar «al»: pallets 10–11 (2) + 2 = 4');
+ await a.fill('#pvEtq [data-eta="221601"]','12');await a.dispatchEvent('#pvEtq [data-eta="221601"]','change');
  const h=await a.evaluate(i=>{const d=pvList.find(x=>x.id===i),rows=pvCuadre(d),S=pvEtqSel[i];return pvEtqHtml(d,rows.filter(r=>S[r.k]&&S[r.k].on).map(r=>({r,de:S[r.k].de,a:S[r.k].a})))},id);
  check(h.n===5&&(h.html.match(/class="lb"/g)||[]).length===5,'Se arman 5 páginas');
  check(!/SHIJIAZHUANG/.test(h.html)&&/36\/26 - DJ260617/.test(h.html)&&/ONEU9154322/.test(h.html),'La etiqueta lleva referencia y contenedor (sin el nombre del proveedor)');
