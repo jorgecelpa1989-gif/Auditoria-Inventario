@@ -95,7 +95,7 @@ const FN={cb_listar:'inv_ver',cb_sku_subir:'inv_operar',cb_sku_estado:'inv_ver',
   cb_catalogo_ver:'*',cb_sup_yo:'*',cb_mov_finalizar:'mp_operar'};   // finalizar una entrega cualquiera exige "operar" (sin él, solo el cierre automático)
 const FIJOS={cb_conteo_asignar:{p_puesto:''}};   // argumentos que evitan errores de negocio ajenos a los permisos
 const SOLO_ADMIN=['cb_eliminar','cb_configurar','cb_prod_clave','cb_prod_estado','cb_prod_eliminar','cb_sup_listar','cb_sup_guardar','cb_sup_link','cb_sup_eliminar'];
-const PERMS=['inv_ver','inv_operar','mp_ver','mp_solicitar','mp_operar','mp_recepcion','mp_eliminar','pt_ver','pt_corregir','pt_producir','dev_ver','dev_crear','dev_todas','dev_cerrar','dev_eliminar','prov_ver','prov_operar','prov_eliminar','usr_admin'];
+const PERMS=['inv_ver','inv_operar','mp_ver','mp_solicitar','mp_operar','mp_recepcion','mp_eliminar','pt_ver','pt_corregir','pt_producir','dev_ver','dev_crear','dev_todas','dev_cerrar','dev_eliminar','prov_ver','prov_operar','prov_eliminar','prov_etiquetas','usr_admin'];
 const fns2=sql(`select string_agg(p.proname||'|'||(select string_agg(n||':'||format_type(t,null), ',') from unnest(p.proargnames, p.proargtypes::oid[]) x(n,t)), ';' order by p.proname)
   from pg_proc p where p.pronamespace='public'::regnamespace and 'p_clave' = any(p.proargnames) and has_function_privilege('anon', p.oid, 'execute')`).split(';').map(f=>{const [name,ar]=f.split('|');return {name,ar:ar.split(',').map(a=>a.split(':'))}});
 const sinMapa=fns2.map(f=>f.name).filter(n=>!FN[n]&&!SOLO_ADMIN.includes(n));

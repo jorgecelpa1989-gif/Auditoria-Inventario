@@ -5430,6 +5430,38 @@ begin
   end if;
   return v_id;
 end $$;
+
+-- =====================================================================
+--  Recepción de proveedores · permiso nuevo de supervisor "prov_etiquetas": imprimir las etiquetas de pallet
+--  (10×15) desde el cuadre. Exige "prov_ver". Imprimir no guarda nada: solo cambia la lista de permisos.
+-- =====================================================================
+create or replace function public.cb_sup_guardar(p_clave text, p_id text, p_nombre text, p_permisos jsonb, p_activo boolean default true)
+returns text language plpgsql security definer set search_path = public, extensions as $$
+declare v_id text := nullif(trim(coalesce(p_id,'')), ''); v_perm text[]; par record;
+begin
+  perform cb_check(p_clave);
+  if coalesce(trim(p_nombre),'') = '' then raise exception 'falta_nombre'; end if;
+  if p_permisos is null or jsonb_typeof(p_permisos) <> 'array' then raise exception 'datos_invalidos'; end if;
+  select coalesce(array_agg(distinct x), '{}') into v_perm from jsonb_array_elements_text(p_permisos) x;
+  if exists (select 1 from unnest(v_perm) x where x not in ('inv_ver','inv_operar','mp_ver','mp_solicitar','mp_operar','mp_eliminar',
+      'pt_ver','pt_corregir','pt_producir','mp_recepcion','dev_ver','dev_crear','dev_todas','dev_cerrar','dev_eliminar','usr_admin',
+      'prov_ver','prov_operar','prov_eliminar','prov_etiquetas','ubi_ver','ubi_operar')) then raise exception 'datos_invalidos'; end if;
+  -- para operar o eliminar hay que poder ver el módulo
+  for par in select * from (values ('inv_operar','inv_ver'),('mp_solicitar','mp_ver'),('mp_operar','mp_ver'),('mp_operar','mp_solicitar'),('mp_eliminar','mp_ver'),
+      ('pt_corregir','pt_ver'),('mp_recepcion','mp_ver'),('dev_crear','dev_ver'),('dev_todas','dev_ver'),('dev_cerrar','dev_ver'),('dev_eliminar','dev_ver'),
+      ('prov_operar','prov_ver'),('prov_eliminar','prov_ver'),('prov_etiquetas','prov_ver'),('ubi_operar','ubi_ver')) v(hijo, padre) loop
+    if par.hijo = any(v_perm) and not (par.padre = any(v_perm)) then v_perm := v_perm || par.padre; end if;
+  end loop;
+  if v_id is null then
+    if (select count(*) from cb_sup) >= 50 then raise exception 'datos_invalidos'; end if;
+    v_id := 's_' || encode(extensions.gen_random_bytes(5), 'hex');
+    insert into cb_sup(id, nombre, permisos, activo) values (v_id, left(trim(p_nombre), 80), v_perm, coalesce(p_activo, true));
+  else
+    update cb_sup set nombre = left(trim(p_nombre), 80), permisos = v_perm, activo = coalesce(p_activo, activo) where id = v_id;
+    if not found then raise exception 'no_existe'; end if;
+  end if;
+  return v_id;
+end $$;
 </script>
   </div>
 
@@ -5603,7 +5635,8 @@ end $$;
     <div class="small muted" id="pvDetS"></div>
     <div class="kpis" id="pvDetK"></div>
     <div id="pvFotos" style="margin:6px 0"></div>
-    <div class="row" style="gap:6px"><button class="btn" id="pvAddTog">＋ Agregar registro</button><button class="btn" id="pvModTog">✎ Modificar recibido</button><button class="btn" id="pvEdTog">✎ Editar datos y packing list</button><span class="sep"></span><button class="btn" id="pvXls">Excel</button><button class="btn" id="pvCerrar">Cerrar recepción</button><button class="btn danger" id="pvDel">Anular…</button></div>
+    <div class="row" style="gap:6px"><button class="btn" id="pvAddTog">＋ Agregar registro</button><button class="btn" id="pvModTog">✎ Modificar recibido</button><button class="btn" id="pvEdTog">✎ Editar datos y packing list</button><span class="sep"></span><button class="btn" id="pvEtqTog">🏷 Etiquetas</button><button class="btn" id="pvXls">Excel</button><button class="btn" id="pvCerrar">Cerrar recepción</button><button class="btn danger" id="pvDel">Anular…</button></div>
+    <div class="cbox" id="pvEtq" hidden style="max-width:none;gap:8px;margin:8px 0"></div>
     <div class="cbox" id="pvAdd" hidden style="max-width:none;gap:8px;margin:8px 0">
       <b>Agregar un registro recibido que faltó</b>
       <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
@@ -6992,7 +7025,7 @@ const catRemoto=()=>prodMode()||(supOn()&&!pvCan("inv_operar"));  // usa la list
 const SUP_SIEMPRE="#sbCard,#appUrlCard,#supAdm,#mpAcc";
 const SUP_HIDE={inv_operar:"#skuCard,#v-erp>.card:first-child,#erpMapCard,#factCard,#maestroCard,#edCard,#reCard,#btnReset,#btnResetAll,[data-fz],[data-lb],[data-lbl],[data-lbb],[data-lbf],select[data-lba]",
   mp_solicitar:"#solCard",mp_operar:"#v-mp .supOnly,#btnAct,#actAsig,#btnFinMov,#btnExt,[data-sa],[data-lbml],[data-lbmb]",mp_eliminar:"[data-mx]","mp_operar|mp_recepcion":"#mpAddTog,#mpModTog,#mpAddPanel",
-  pt_corregir:"[data-pted],[data-ptsn],#ptAddTog,#ptAddPanel",dev_crear:"#dpCard",dev_cerrar:"#dvCerrar,#dvReabrir,#dvRecPanel",dev_eliminar:"#dvDel",prov_operar:"#pvNewTog,#pvForm,#pvAddTog,#pvAdd,#pvEdTog,#pvCerrar,#pvModTog,[data-pvq],[data-pvg],#pvObsOk",prov_eliminar:"#pvDel",ubi_operar:"#ubCargaTog,#ubCarga,#ubMovTog,#ubMovBox,[data-uban],#ubInvTog,#ubInv",usr_admin:"#uEdCard,#puAdm,[data-lbu],[data-lbk]"};
+  pt_corregir:"[data-pted],[data-ptsn],#ptAddTog,#ptAddPanel",dev_crear:"#dpCard",dev_cerrar:"#dvCerrar,#dvReabrir,#dvRecPanel",dev_eliminar:"#dvDel",prov_operar:"#pvNewTog,#pvForm,#pvAddTog,#pvAdd,#pvEdTog,#pvCerrar,#pvModTog,[data-pvq],[data-pvg],#pvObsOk",prov_eliminar:"#pvDel",prov_etiquetas:"#pvEtqTog,#pvEtq",ubi_operar:"#ubCargaTog,#ubCarga,#ubMovTog,#ubMovBox,[data-uban],#ubInvTog,#ubInv",usr_admin:"#uEdCard,#puAdm,[data-lbu],[data-lbk]"};
 function supApply(){
   const on=supOn();document.body.classList.toggle("supv",on);
   let st=$("#supStyle");if(!st){st=document.createElement("style");st.id="supStyle";document.head.appendChild(st)}
@@ -7297,13 +7330,13 @@ const SUP_PERM=[["inv_ver","Inventario","Ver el panel, conteos y resultados"],["
   ["mp_ver","Entrega MP","Ver el panel y el detalle"],["mp_solicitar","Entrega MP","Crear solicitudes de MP"],["mp_operar","Entrega MP","Crear entregas, asignar, extender, cerrar, liberar y bloquear"],["mp_recepcion","Entrega MP","Registrar y corregir lo recibido (sin crear, asignar, extender, cerrar ni bloquear)"],["mp_eliminar","Entrega MP","Eliminar entregas"],
   ["pt_ver","Recepción PT","Ver cuadraturas y bajar Excel"],["pt_corregir","Recepción PT","Corregir, anular y agregar registros"],["pt_producir","Producción PT · etiquetas","Registrar pallets e imprimir sus etiquetas (PC de producción)"],
   ["dev_ver","Devoluciones","Ver devoluciones y su avance"],["dev_crear","Devoluciones","Crear devoluciones"],["dev_todas","Devoluciones","Todas las áreas (sin esto, solo Producción)"],["dev_cerrar","Devoluciones","Cerrar devoluciones"],["dev_eliminar","Devoluciones","Eliminar devoluciones"],
-  ["prov_ver","Recepción proveedores","Ver recepciones, cuadre y bajar Excel"],["prov_operar","Recepción proveedores","Crear recepciones, packing list, agregar, corregir y cerrar"],["prov_eliminar","Recepción proveedores","Eliminar recepciones"],
+  ["prov_ver","Recepción proveedores","Ver recepciones, cuadre y bajar Excel"],["prov_operar","Recepción proveedores","Crear recepciones, packing list, agregar, corregir y cerrar"],["prov_eliminar","Recepción proveedores","Eliminar recepciones"],["prov_etiquetas","Recepción proveedores","Imprimir etiquetas de recepción (pallets 10×15)"],
   ["ubi_ver","Almacenamiento","Ver el mapa, dónde está cada producto, movimientos y Excel"],["ubi_operar","Almacenamiento","Cargar ubicaciones, registrar y anular movimientos"],
   ["usr_admin","Usuarios de celulares","Crear, editar, liberar, bloquear y eliminar usuarios"]];
 const SUP_TXT={inv_ver:"Inventario · ver",inv_operar:"Inventario · operar",mp_ver:"MP · ver",mp_solicitar:"MP · solicitar",mp_operar:"MP · operar",mp_recepcion:"MP · recepción",mp_eliminar:"MP · anular",pt_ver:"PT · ver",pt_corregir:"PT · corregir",pt_producir:"PT · etiquetas producción",
-  dev_ver:"Devoluciones · ver",dev_crear:"Devoluciones · crear",dev_todas:"Devoluciones · todas las áreas",dev_cerrar:"Devoluciones · cerrar",dev_eliminar:"Devoluciones · anular",prov_ver:"Proveedores · ver",prov_operar:"Proveedores · operar",prov_eliminar:"Proveedores · anular",ubi_ver:"Almacenamiento · ver",ubi_operar:"Almacenamiento · operar",usr_admin:"Usuarios"};
+  dev_ver:"Devoluciones · ver",dev_crear:"Devoluciones · crear",dev_todas:"Devoluciones · todas las áreas",dev_cerrar:"Devoluciones · cerrar",dev_eliminar:"Devoluciones · anular",prov_ver:"Proveedores · ver",prov_operar:"Proveedores · operar",prov_eliminar:"Proveedores · anular",prov_etiquetas:"Proveedores · etiquetas",ubi_ver:"Almacenamiento · ver",ubi_operar:"Almacenamiento · operar",usr_admin:"Usuarios"};
 /* Para operar o eliminar hay que poder ver el módulo (el servidor lo exige igual). */
-const SUP_PADRES={inv_operar:["inv_ver"],mp_solicitar:["mp_ver"],mp_operar:["mp_ver","mp_solicitar"],mp_eliminar:["mp_ver"],mp_recepcion:["mp_ver"],pt_corregir:["pt_ver"],dev_crear:["dev_ver"],dev_todas:["dev_ver"],dev_cerrar:["dev_ver"],dev_eliminar:["dev_ver"],prov_operar:["prov_ver"],prov_eliminar:["prov_ver"],ubi_operar:["ubi_ver"]};
+const SUP_PADRES={inv_operar:["inv_ver"],mp_solicitar:["mp_ver"],mp_operar:["mp_ver","mp_solicitar"],mp_eliminar:["mp_ver"],mp_recepcion:["mp_ver"],pt_corregir:["pt_ver"],dev_crear:["dev_ver"],dev_todas:["dev_ver"],dev_cerrar:["dev_ver"],dev_eliminar:["dev_ver"],prov_operar:["prov_ver"],prov_eliminar:["prov_ver"],prov_etiquetas:["prov_ver"],ubi_operar:["ubi_ver"]};
 const supLink=id=>{const t=(SB.sup||{})[id];return t?appUrl()+"?sup="+encodeURIComponent(id)+"&t="+encodeURIComponent(t)+sbLinkParams():""};
 const supMsg=e=>/function|PGRST202|404/.test(e.message)?"Falta ejecutar en Supabase la actualización 17 (supervisores).":({falta_nombre:"Escribe el nombre.",no_existe:"Ese supervisor ya no existe.",datos_invalidos:"Falta ejecutar en Supabase la actualización 18 (permisos por módulo)."}[e.message]||movMsg(e));
 async function supCargar(){const r=await rpc(SB,"cb_sup_listar",{p_clave:SB.admin});SUPS=Array.isArray(r)?r:[];return SUPS}
@@ -9358,6 +9391,50 @@ function ppEtiqueta(d,re){const cv=ppCv(d),cod=d.k||d.code,ean=eanInt(cod),um=um
   <div class="g"><div class="box"><div class="k">Cantidad${cv?" en bultos":""}</div><div class="v">${bul}</div></div><div class="box"><div class="k">Conversión${UMN(um)==="m"?" · metros lineales":""}</div><div class="v">${conv}</div></div></div>
   <div class="ft"><span>Impresión: ${esc(xF(now))} ${esc(xH(now))}${re?' · <span class="re">REIMPRESIÓN</span>':""}</span><span>${esc(d.user||"")}</span></div>
   </div></body></html>`}
+/* Etiquetas de pallet para Recepción de proveedores (módulo 5): mismo formato 10×15 que PT, con proveedor, referencia y
+   contenedor. Una etiqueta por pallet del packing list (bultos x pallet; el último lleva el saldo). No guarda nada. */
+function pvEtqPal(r,bx){bx=+bx>0?+bx:+r.bxp;if(!(bx>0)||!(r.E>0))return null;const cv=!!(r.ce&&+r.f>0&&+r.f!==1),tot=cv?r.E/(+r.f):r.E,n=Math.max(1,Math.ceil(tot/bx-1e-9));   // bx: bultos x pallet elegidos al imprimir (si no, los del packing)
+  return {n,tot,cv,bx,q:i=>i<n?bx:+(tot-bx*(n-1)).toFixed(6)}}
+function pvEtqHtml(d,sel){const now=new Date().toISOString(),U="var(--u)";let pages="",N=0;
+  for(const {r,de,a,bx} of sel){const P=pvEtqPal(r,bx);if(!P)continue;const cod=r.cod,ean=eanInt(cod),um=umTxt(r.um);
+    for(let i=de;i<=a&&i<=P.n;i++){N++;const q=P.q(i),bul=P.cv?`${fmt2(q)} ${esc(q===1?r.ce:plural(r.ce))}`:`${fmt2(q)} ${esc(um)}`,conv=P.cv?`${fmt2(q*(+r.f))} ${esc(um)}`:`${fmt2(q)} ${esc(um)}`;
+      pages+=`<div class="lb"><div class="hd"><span>GRUPO VECTOR</span><span>RECEPCIÓN PROVEEDOR</span></div>
+  <div class="g"><div class="box"><div class="k">Referencia</div><div class="v2">${esc(d.referencia||"—")}</div></div><div class="box"><div class="k">Contenedor</div><div class="v2">${esc(d.contenedor||d.guia||"—")}</div></div></div>
+  <div class="row2"><div><div class="k">Pallet</div><div class="big">${i} <span class="de">de ${P.n}</span></div></div></div>
+  <div class="k">Código de producto</div><div class="cod"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 950 250" preserveAspectRatio="none"><text x="475" y="246" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="340" textLength="946" lengthAdjust="spacingAndGlyphs">${esc(cod)}</text></svg></div>
+  <div class="bc">${barSvg(ean?eanBits(ean):c128Bits(cod),ean?9:10)}</div><div class="hr">${ean?"EAN-13 · ":""}${esc(ean||cod)}</div>
+  <div><div class="k">Descripción</div><div class="desc">${esc(r.desc||"")}</div></div>
+  <div class="g"><div class="box"><div class="k">Cantidad${P.cv?" en bultos":""}</div><div class="v">${bul}</div></div><div class="box"><div class="k">Conversión${UMN(um)==="m"?" · metros lineales":""}</div><div class="v">${conv}</div></div></div>
+  <div class="ft"><span>Impresión: ${esc(xF(now))} ${esc(xH(now))}</span><span>${esc(PCTIPO[d.tipo]||"")}</span></div></div>`}}
+  return {n:N,html:`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Etiquetas ${esc(d.contenedor||d.referencia||"")}</title><style>@page{size:100mm 150mm portrait;margin:0}:root{--u:min(1vw,calc(100vh/150))}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
+  .lb{width:calc(${U}*100);height:calc(${U}*150);padding:calc(${U}*3.5) calc(${U}*2.5);display:flex;flex-direction:column;gap:calc(${U}*1.3);overflow:hidden;break-after:page;page-break-after:always}.lb:last-child{break-after:auto;page-break-after:auto}
+  .hd{display:flex;justify-content:space-between;align-items:baseline;font-size:calc(${U}*3.175);font-weight:700;border-bottom:calc(${U}*.6) solid #000;padding-bottom:calc(${U}*1.3)}
+  .k{font-size:calc(${U}*2.646);font-weight:700;text-transform:uppercase;letter-spacing:calc(${U}*0.106)}.big{font-size:calc(${U}*8.5);font-weight:900;line-height:1}.de{font-size:calc(${U}*5);font-weight:700}
+  .pv{font-size:calc(${U}*4.2);font-weight:800;line-height:1.1;max-height:2.3em;overflow:hidden}.v2{font-size:calc(${U}*4.4);font-weight:800;line-height:1.1;overflow-wrap:anywhere}
+  .bc svg{display:block;width:100%;height:calc(${U}*13)}.cod svg{display:block;width:calc(${U}*95);height:calc(${U}*25)}.hr{text-align:center;font-size:calc(${U}*3.3);letter-spacing:calc(${U}*0.706);font-family:"Courier New",monospace;font-weight:700}
+  .desc{font-size:calc(${U}*4.2);font-weight:700;line-height:1.15;max-height:2.4em;overflow:hidden}.g{display:grid;grid-template-columns:1fr 1fr;gap:calc(${U}*2)}.box{border:calc(${U}*.4) solid #000;padding:calc(${U}*1.2) calc(${U}*2)}.v{font-size:calc(${U}*5.3);font-weight:800;line-height:1.1}
+  .ft{margin-top:auto;font-size:calc(${U}*2.822);display:flex;justify-content:space-between;gap:calc(${U}*2);border-top:calc(${U}*.4) solid #000;padding-top:calc(${U}*1.3)}</style></head><body>${pages}</body></html>`}}
+var pvEtqSel={};
+function pvEtqRender(d){const box=$("#pvEtq");if(!box||box.hidden)return;const rows=pvCuadre(d).filter(r=>pvEtqPal(r)).sort((a,b)=>String(a.cod).localeCompare(String(b.cod)));
+  if(!rows.length){box.innerHTML='<b>🏷 Etiquetas de pallet</b><div class="small muted">El packing list no trae pallets ni bultos por pallet: no hay etiquetas que imprimir. Carga el packing con la columna «Pallets» o «Bultos x pallet».</div>';return}
+  const S=pvEtqSel[d.id]=pvEtqSel[d.id]||{};rows.forEach(r=>{const x=S[r.k],P=pvEtqPal(r,x&&x.bx);if(!x||x.n!==P.n)S[r.k]={on:x?x.on:true,de:1,a:P.n,n:P.n,bx:x?x.bx:0}});
+  const tot=()=>rows.reduce((a,r)=>{const x=S[r.k];return a+(x.on?Math.max(0,Math.min(x.a,x.n)-Math.max(1,x.de)+1):0)},0);
+  box.innerHTML=`<div class="row"><b>🏷 Etiquetas de pallet · 10×15</b><span class="sep"></span><span class="small muted">Una por pallet según el packing list. El último pallet lleva el saldo.</span></div>
+   <div class="tbl"><table><thead><tr><th><input type="checkbox" id="pvEtqAll" aria-label="Todos"></th><th>Código</th><th>Descripción</th><th class="num">Bultos x pallet <span class="small muted">(puedes cambiarlo)</span></th><th class="num">Pallets</th><th>Imprimir del … al …</th></tr></thead><tbody>${rows.map(r=>{const x=S[r.k],P=pvEtqPal(r,x.bx),ul=P.q(P.n);
+     return `<tr><td><input type="checkbox" data-etc="${esc(r.k)}" ${x.on?"checked":""}></td><td class="code">${esc(r.cod)}</td><td>${esc(r.desc||"")}</td><td class="num"><input data-etb="${esc(r.k)}" value="${fmt2(P.bx)}" inputmode="decimal" aria-label="Bultos por pallet" style="width:70px;text-align:right;padding:4px 6px${x.bx?";border-color:var(--warn)":""}">${x.bx?`<span class="sub">packing: ${fmt2(r.bxp)}</span>`:""}${Math.abs(ul-P.bx)>1e-6?`<span class="sub">último: ${fmt2(ul)}</span>`:""}</td><td class="num"><b>${P.n}</b></td>
+       <td style="white-space:nowrap"><input data-etd="${esc(r.k)}" value="${x.de}" inputmode="numeric" style="width:56px;text-align:right;padding:4px 6px" aria-label="Desde"> al <input data-eta="${esc(r.k)}" value="${x.a}" inputmode="numeric" style="width:56px;text-align:right;padding:4px 6px" aria-label="Hasta"></td></tr>`}).join("")}</tbody></table></div>
+   <div class="row" style="gap:8px"><button class="btn primary" id="pvEtqGo">🖨 Imprimir ${fmt(tot())} etiqueta${tot()===1?"":"s"}</button><span class="small muted">Impresora Zebra con el formato «ETIQUETA PALLET» (10×15).</span></div>`;
+  const upd=()=>{const t=tot();$("#pvEtqGo").textContent=`🖨 Imprimir ${fmt(t)} etiqueta${t===1?"":"s"}`;$("#pvEtqGo").disabled=!t;$("#pvEtqAll").checked=rows.every(r=>S[r.k].on)};upd();
+  $$("#pvEtq [data-etc]").forEach(c=>c.onchange=()=>{S[c.dataset.etc].on=c.checked;upd()});
+  $("#pvEtqAll").onchange=e=>{rows.forEach(r=>S[r.k].on=e.target.checked);$$("#pvEtq [data-etc]").forEach(c=>c.checked=e.target.checked);upd()};
+  const lim=(i,k,campo)=>{const x=S[k],v=Math.round(num(i.value)||0),ok=Math.min(x.n,Math.max(1,v||(campo==="de"?1:x.n)));x[campo]=ok;if(String(ok)!==i.value)i.value=ok;upd()};
+  $$("#pvEtq [data-etd]").forEach(i=>i.onchange=()=>lim(i,i.dataset.etd,"de"));
+  $$("#pvEtq [data-etb]").forEach(i=>i.onchange=()=>{const k=i.dataset.etb,r=rows.find(z=>z.k===k),v=num(i.value),x=S[k];
+    x.bx=v>0&&Math.abs(v-r.bxp)>1e-9?v:0;if(!(v>0))toast("Escribe los bultos por pallet (mayor que 0)");pvEtqRender(d)});   // solo para imprimir: no cambia el packing list
+  $$("#pvEtq [data-eta]").forEach(i=>i.onchange=()=>lim(i,i.dataset.eta,"a"));
+  $("#pvEtqGo").onclick=()=>{const sel=rows.filter(r=>S[r.k].on&&S[r.k].de<=S[r.k].a).map(r=>({r,de:S[r.k].de,a:S[r.k].a,bx:S[r.k].bx})),x=pvEtqHtml(d,sel);
+    if(!x.n)return toast("Elige al menos un código");if(x.n>200&&!confirm(`Vas a imprimir ${x.n} etiquetas. ¿Seguir?`))return;ppImprimir(x.html);toast(`🖨 ${fmt(x.n)} etiqueta${x.n===1?"":"s"} enviada${x.n===1?"":"s"} a imprimir`)}}
+$("#pvEtqTog").onclick=()=>{const b=$("#pvEtq");b.hidden=!b.hidden;$("#pvEtqTog").classList.toggle("primary",!b.hidden);const d=pvList.find(x=>x.id===pvSel);if(d&&!b.hidden){pvEtqRender(d);setTimeout(()=>b.scrollIntoView({behavior:"smooth",block:"nearest"}),50)}};
 function ppImprimir(html){let f=$("#ppFrame");if(f)f.remove();f=document.createElement("iframe");f.id="ppFrame";f.setAttribute("aria-hidden","true");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
   document.body.appendChild(f);const w=f.contentWindow;w.document.open();w.document.write(html);w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){toast("No se pudo abrir la impresión: "+e.message)}},350)}
 var ppL=[],ppBusy=false;
@@ -9519,6 +9596,8 @@ function pvDetRender(){
   const pe=rows.reduce((a,r)=>a+(r.PE||0),0),pr=rows.reduce((a,r)=>a+(r.PR||0),0),hayP=rows.some(r=>r.bxp);
   $("#pvDetK").innerHTML=[["En packing list",fmt(rows.filter(r=>r.E!=null).length)],["Recibidos",fmt(rows.filter(r=>r.R!=null).length)],["Cuadran",fmt(cnt("ok"))],["Faltantes",fmt(cnt("falta")+cnt("norec"))],["Sobrantes / no esperados",fmt(cnt("sobra")+cnt("noesp"))],...(hayP?[["Pallets esperados / recibidos",fmt2(pe)+" / "+fmt2(pr)]]:[])].map(([l,v])=>`<div class="kpi"><span class="v">${v}</span><span class="l">${l}</span></div>`).join("");
   const cerr=!!d.finalizado;
+  if($("#pvEtq").dataset.id!==d.id){$("#pvEtq").dataset.id=d.id;$("#pvEtq").hidden=true;$("#pvEtqTog").classList.remove("primary")}
+  $("#pvEtqTog").hidden=!rows.some(r=>pvEtqPal(r));if(!$("#pvEtq").hidden&&!(document.activeElement&&$("#pvEtq").contains(document.activeElement)))pvEtqRender(d);
   $("#pvAddTog").hidden=cerr;$("#pvEdTog").hidden=cerr;$("#pvCerrar").hidden=cerr;if(cerr)$("#pvAdd").hidden=true;
   const hayReg=rows.some(r=>r.regs.length);$("#pvModTog").hidden=cerr||!hayReg;
   $("#pvModTog").textContent=pvMod?"✓ Listo (ocultar registros)":"✎ Modificar recibido";$("#pvModTog").classList.toggle("primary",pvMod);
